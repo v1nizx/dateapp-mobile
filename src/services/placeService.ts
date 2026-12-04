@@ -1,7 +1,20 @@
 import * as Location from 'expo-location';
-import OpenAI from 'openai';
+import { supabase } from '../lib/supabase';
 import { Place, PlaceFilters } from '../types/place';
 import { fetchRealPlaces, RealPlace } from './placesValidationService';
+import { logger } from '../utils/logger';
+
+interface AIPlaceResponse {
+  name?: string;
+  neighborhood?: string;
+  cuisineType?: string | null;
+  openingHours?: string;
+  description?: string;
+  romanticActivity?: string;
+  specialTip?: string;
+  temEstacionamento?: boolean;
+  acessivel?: boolean;
+}
 
 // ─── Helpers de descrição ─────────────────────────────────────────────────────
 
@@ -161,43 +174,13 @@ Retorne APENAS JSON válido:
 }`;
 }
 
-// ─── Chamada à API AI (Groq primary · OpenRouter fallback) ───────────────────
-// Groq: 100% gratuito, sem limite de crédito, só rate limit por minuto
-// OpenRouter: fallback caso o Groq falhe (ex: rate limit excessivo)
-
-const GROQ_MODEL        = 'openai/gpt-oss-20b';
-const OPENROUTER_MODEL  = 'meta-llama/llama-3.3-70b-instruct';
-
-function createGroqClient(): OpenAI {
-  const key = process.env.EXPO_PUBLIC_GROQ_API_KEY;
-  if (!key) throw new Error('EXPO_PUBLIC_GROQ_API_KEY não definida no .env');
-  return new OpenAI({
-    baseURL: 'https://api.groq.com/openai/v1',
-    apiKey: key,
-    dangerouslyAllowBrowser: true,
-  });
-}
-
-function createOpenRouterClient(): OpenAI {
-  const key = process.env.EXPO_PUBLIC_OPENROUTER_API_KEY;
-  if (!key) throw new Error('EXPO_PUBLIC_OPENROUTER_API_KEY não definida no .env');
-
-  return new OpenAI({
-    baseURL: 'https://openrouter.ai/api/v1',
-    apiKey: key,
-    defaultHeaders: {
-      'HTTP-Referer': 'https://github.com/v1nizx/dateapp-mobile',
-      'X-Title': 'Date App Mobile',
-    },
-    dangerouslyAllowBrowser: true, // necessário para React Native / Expo
-  });
-}
+// ─── Chamada à API de IA (via Supabase Edge Function) ────────────────────────
 
 async function getAIRecommendations(filters: PlaceFilters): Promise<Place[]> {
   // 1. Busca lugares reais primeiro
   const budgetLabel = { '$': 'Econômico', '$$': 'Moderado', '$$$': 'Premium' }[filters.budget] ?? filters.budget;
   const subtypeLog = filters.cuisineSubtype ? ` | culinária: ${filters.cuisineSubtype}` : '';
-  console.log(`📍 [Geoapify] Buscando lugares — tipo: ${filters.type}${subtypeLog} | budget: ${budgetLabel} | distância: ${filters.distancia ?? 'medio'}...`);
+  logger.log(`📍 [Geoapify] Buscando lugares — tipo: ${filters.type}${subtypeLog} | budget: ${budgetLabel} | distância: ${filters.distancia ?? 'medio'}...`);
   const realPlaces = await fetchRealPlaces(filters);
 
   if (realPlaces.length === 0) {
@@ -206,7 +189,7 @@ async function getAIRecommendations(filters: PlaceFilters): Promise<Place[]> {
       'Tente:\n• Ampliar a distância (Médio ou Explorar)\n• Mudar o tipo de experiência\n• Remover filtros avançados'
     );
   }
-  console.log(`✅ [Geoapify] ${realPlaces.length} lugares encontrados e ranqueados`);
+  logger.log(`✅ [Geoapify] ${realPlaces.length} lugares encontrados e ranqueados`);
 
   // 2. IA só escreve o conteúdo criativo com base nos lugares reais
   const prompt = buildPromptWithRealPlaces(realPlaces, filters);
@@ -216,69 +199,37 @@ async function getAIRecommendations(filters: PlaceFilters): Promise<Place[]> {
     'Exemplo de entrada: Lista de lugares com critérios de busca (ex: jantar romântico econômico)\n' +
     'Exemplo de saída: {"places": [{"name": "Pizzaria Bela Napoli", "address": "Rua das Flores, 123", "latitude": -2.53, "longitude": -44.30, "description": "Lugar charmoso e intimista, perfeito para conversar.", "romanticActivity": "Dividir uma pizza à luz de velas.", "specialTip": "A pizzaria costuma encher aos finais de semana, chegue cedo.", "openingHours": "18h às 23h"}]}';
 
-  /** Tenta chamar um cliente com retry automático para 429 */
-  async function callClient(client: OpenAI, model: string, retries = 2): Promise<string> {
-    try {
-      console.log(`🤖 [AI/${model}] Gerando descrições românticas...`);
-      const completion = await client.chat.completions.create({
-        model,
-        messages: [
-          { role: 'system', content: systemMessage },
-          { role: 'user', content: prompt },
-        ],
-        temperature: 0.7,
-        max_tokens: 2500,
-        response_format: { type: 'json_object' },
-      });
-
-      const content = completion.choices?.[0]?.message?.content;
-      if (!content) throw new Error('Resposta vazia do provider de IA');
-      return content;
-    } catch (err: any) {
-      const status = err?.status ?? err?.response?.status;
-      // Rate limit — aguarda e tenta de novo
-      if (status === 429 && retries > 0) {
-        const retryAfter = err?.headers?.['retry-after'];
-        const waitMs = retryAfter ? parseFloat(retryAfter) * 1000 : 8000;
-        console.warn(`⏳ [AI/${model}] Rate limit — aguardando ${(waitMs / 1000).toFixed(1)}s...`);
-        await new Promise(resolve => setTimeout(resolve, waitMs + 500));
-        return callClient(client, model, retries - 1);
-      }
-      throw err;
-    }
-  }
-
-  // Tenta Groq primeiro (gratuito); se falhar, tenta OpenRouter como fallback
+  // Chamada via Edge Function (chaves de IA ficam no servidor; limite diário é aplicado lá)
   let rawContent: string;
-  try {
-    rawContent = await callClient(createGroqClient(), GROQ_MODEL);
-  } catch (groqErr: any) {
-    const groqStatus = groqErr?.status ?? groqErr?.response?.status;
-    console.warn(`⚠️ [Groq] Falhou (status ${groqStatus ?? 'desconhecido'}) — tentando OpenRouter...`);
-    try {
-      rawContent = await callClient(createOpenRouterClient(), OPENROUTER_MODEL);
-    } catch (orErr: any) {
-      const orStatus = orErr?.status ?? orErr?.response?.status;
-      if (orStatus === 429) {
-        throw new Error(
-          `Muitas buscas em pouco tempo! ⏳\n\n` +
-          `Aguarde alguns segundos e tente novamente.\n` +
-          `(Limite do plano gratuito atingido)`
-        );
-      }
-      throw new Error(`Erro ao gerar recomendações (status ${orStatus ?? 'desconhecido'})`);
+  const { data: aiData, error: aiError } = await supabase.functions.invoke('ai-recommend', {
+    body: { system: systemMessage, prompt },
+  });
+  if (aiError) {
+    const status = (aiError as { context?: Response }).context?.status;
+    if (status === 429) {
+      let code: string | undefined;
+      try { code = (await (aiError as { context: Response }).context.json())?.error; } catch { /* ignore */ }
+      throw new Error(
+        code === 'daily_limit_reached'
+          ? 'Você atingiu o limite de buscas de hoje. Volte amanhã! 💕'
+          : 'Muitas buscas em pouco tempo! ⏳\n\nAguarde alguns segundos e tente novamente.'
+      );
     }
+    if (status === 401) throw new Error('Sessão expirada. Faça login novamente.');
+    throw new Error(`Erro ao gerar recomendações (status ${status ?? 'desconhecido'})`);
   }
+  rawContent = (aiData as { content?: string })?.content ?? '';
+  if (!rawContent) throw new Error('Resposta vazia do provider de IA');
 
   // Extrai o bloco JSON da resposta (pode vir com whitespace/\r\n antes)
   const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
   if (!jsonMatch) {
     throw new Error('Resposta inválida do provider de IA (sem JSON)');
   }
-  const parsed = JSON.parse(jsonMatch[0]);
-  const aiPlaces: any[] = parsed.places ?? [];
+  const parsed = JSON.parse(jsonMatch[0]) as { places?: AIPlaceResponse[] };
+  const aiPlaces: AIPlaceResponse[] = parsed.places ?? [];
 
-  // 3. Mescla: dados reais (Geoapify) + conteúdo criativo (OpenRouter)
+  // 3. Mescla: dados reais (Geoapify) + conteúdo criativo (IA)
   //    Geoapify sempre tem prioridade sobre o que a IA retornou
   return aiPlaces.map((aiPlace, idx) => {
     // Tenta casar pelo nome; fallback para o índice correspondente
@@ -293,11 +244,11 @@ async function getAIRecommendations(filters: PlaceFilters): Promise<Place[]> {
       neighborhood:      aiPlace.neighborhood ?? '',
       latitude:          real.lat,
       longitude:         real.lng,
-      budget:            filters.budget as any,
-      type:              filters.type as any,
+      budget:            filters.budget,
+      type:              filters.type,
       cuisineSubtype:    filters.cuisineSubtype ?? null,
-      period:            filters.period as any,
-      priceRange:        filters.budget as any,
+      period:            filters.period,
+      priceRange:        filters.budget,
       distanceKm:        real.distance ? real.distance / 1000 : null,
       cuisineType:       aiPlace.cuisineType ?? null,
       rating:            real.rating,
@@ -335,7 +286,7 @@ function deduplicatePlaces(places: Place[]): Place[] {
     const nameKey = p.name.toLowerCase().replace(/\s+/g, ' ').trim();
 
     if (seenCoords.has(coordKey) || seenNames.has(nameKey)) {
-      console.warn(`🔁 [Dedup] Removido duplicata: "${p.name}" (${coordKey})`);
+      logger.warn(`🔁 [Dedup] Removido duplicata: "${p.name}" (${coordKey})`);
       return false;
     }
 
@@ -349,16 +300,16 @@ export class PlacesService {
   /** Busca recomendações via OpenRouter (meta-llama/llama-3.3-70b-instruct:free) */
   static async searchPlaces(filters: PlaceFilters): Promise<Place[]> {
     try {
-      console.log('🔍 [PlacesService] Iniciando busca...');
+      logger.log('🔍 [PlacesService] Iniciando busca...');
       const results = await getAIRecommendations(filters);
       const unique   = deduplicatePlaces(results);
       if (unique.length < results.length) {
-        console.log(`🧹 [Dedup] ${results.length - unique.length} duplicata(s) removida(s)`);
+        logger.log(`🧹 [Dedup] ${results.length - unique.length} duplicata(s) removida(s)`);
       }
-      console.log(`✅ [PlacesService] ${unique.length} recomendações únicas prontas`);
+      logger.log(`✅ [PlacesService] ${unique.length} recomendações únicas prontas`);
       return unique;
     } catch (error) {
-      console.error('❌ Erro ao buscar recomendações:', error);
+      logger.error('❌ Erro ao buscar recomendações:', error);
       throw error;
     }
   }
@@ -374,7 +325,7 @@ export class PlacesService {
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
       return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
     } catch (error) {
-      if (error instanceof Error && (error as any).type) throw error;
+      if (error instanceof Error && 'type' in error) throw error;
       throw Object.assign(new Error('Erro ao obter localização'), { type: 'UNKNOWN' });
     }
   }

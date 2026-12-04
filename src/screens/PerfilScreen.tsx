@@ -18,8 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { BottomNavBar } from '../components/BottomNavBar';
 import { colors, spacing, radius, fontSize, fonts, shadows } from '../styles/theme';
 import { useAuth } from '../context/AuthContext';
-import { updateProfile, signOut } from 'firebase/auth';
-import { auth } from '../config/firebase';
+import { supabase } from '../lib/supabase';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/RootNavigator';
@@ -148,7 +147,7 @@ export const PerfilScreen: React.FC = () => {
     const { user, loadingAuth } = useAuth();
     const navigation = useNavigation<NavProp>();
 
-    // Nome editável (sync com Firebase displayName)
+    // Nome editável (sync com user_metadata do Supabase)
     const [displayName, setDisplayName] = useState(user?.displayName ?? '');
     const [prefs, setPrefs] = useState<LocalPrefs>(DEFAULT_PREFS);
     const [saving, setSaving] = useState(false);
@@ -167,12 +166,11 @@ export const PerfilScreen: React.FC = () => {
         }
         setSaving(true);
         try {
-            // Atualiza displayName no Firebase Auth
-            if (auth.currentUser) {
-                await updateProfile(auth.currentUser, {
-                    displayName: displayName.trim(),
-                });
-            }
+            // Atualiza o nome no Supabase Auth (user_metadata)
+            const { error } = await supabase.auth.updateUser({
+                data: { display_name: displayName.trim() },
+            });
+            if (error) throw error;
             Alert.alert('Salvo!', 'Suas preferências foram atualizadas com sucesso ✨');
         } catch (e) {
             Alert.alert('Erro', 'Não foi possível salvar. Tente novamente.');
@@ -191,7 +189,7 @@ export const PerfilScreen: React.FC = () => {
                     text: 'Sair',
                     style: 'destructive',
                     onPress: async () => {
-                        await signOut(auth);
+                        await supabase.auth.signOut();
                         navigation.navigate('Login');
                     },
                 },
@@ -267,7 +265,7 @@ export const PerfilScreen: React.FC = () => {
                                 icon="person-outline"
                             />
 
-                            {/* E-mail (somente leitura — vem do Firebase) */}
+                            {/* E-mail (somente leitura — vem do Supabase Auth) */}
                             <InputField
                                 label="E-mail"
                                 placeholder="—"

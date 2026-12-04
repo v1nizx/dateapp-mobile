@@ -1,9 +1,27 @@
+import { supabase } from '../lib/supabase';
+import { logger } from '../utils/logger';
+
+interface GeoapifyProperties {
+  place_id?: string;
+  name?: string;
+  address_line1?: string;
+  address_line2?: string;
+  formatted?: string;
+  rank?: { popularity?: number; importance?: number };
+  categories?: string[];
+  opening_hours?: string;
+  distance?: number;
+}
+
+interface GeoapifyFeature {
+  properties?: GeoapifyProperties;
+  geometry?: { coordinates?: [number, number] };
+}
 
 // ── Geoapify Places API v2 ────────────────────────────────────────────────────
 // Docs: https://apidocs.geoapify.com/docs/places/
 // Auth: apiKey query param — sem headers especiais
 // Gratuito: 3.000 créditos/dia (cada 20 lugares = 1 crédito)
-const BASE = 'https://api.geoapify.com/v2/places';
 
 // ─── Mapeamento de categorias ─────────────────────────────────────────────────
 // Geoapify usa hierarquia com pontos: catering.restaurant, entertainment.museum…
@@ -159,7 +177,7 @@ export async function fetchRealPlaces(filters: {
 
   if (places.length === 0) {
     const expandedRadius = Math.min(radius * 2, 40_000);
-    console.log(`⚠️ Sem resultados — expandindo raio para ${expandedRadius / 1000} km...`);
+    logger.log(`⚠️ Sem resultados — expandindo raio para ${expandedRadius / 1000} km...`);
     const retryPlaces = await fetchByCategories(
       categories,
       filters.latitude,
@@ -225,40 +243,29 @@ async function fetchByCategories(
   lng: number,
   radius: number,
 ): Promise<RealPlace[]> {
-  // ⚠️ Geoapify usa coordenadas na ordem lon,lat (GeoJSON) em filter e bias
-  const params = new URLSearchParams({
-    categories,
-    filter:  `circle:${lng},${lat},${radius}`,
-    bias:    `proximity:${lng},${lat}`,
-    limit:   '30',   // busca mais para ter pool maior
-    lang:    'pt',
-    apiKey: process.env.EXPO_PUBLIC_GEOAPIFY_KEY ?? '',
-  });
-
-  const url = `${BASE}?${params.toString()}`;
-  console.log(`🌍 Geoapify: [${categories}] raio=${radius}m`);
+  logger.log(`🌍 Geoapify: [${categories}] raio=${radius}m`);
 
   try {
-    const res = await fetch(url, {
-      method:  'GET',
-      headers: { Accept: 'application/json' },
+    // Chave do Geoapify fica no servidor (Edge Function places-proxy)
+    const { data, error } = await supabase.functions.invoke('places-proxy', {
+      body: { categories, lat, lng, radius },
     });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      console.error(`Geoapify erro ${res.status}:`, errText);
+    if (error) {
+      logger.error('Erro no proxy de lugares:', error.message);
       return [];
     }
 
-    const data = await res.json();
-    const features: any[] = data.features ?? [];
+    const features: GeoapifyFeature[] = (data as { features?: GeoapifyFeature[] })?.features ?? [];
 
-    console.log(`✅ Geoapify: ${features.length} lugares encontrados`);
+    logger.log(`✅ Geoapify: ${features.length} lugares encontrados`);
 
     return features
-      .filter((f: any) => f.properties?.name) // só lugares com nome
-      .map((f: any) => {
-        const p  = f.properties;
+      .filter((f): f is GeoapifyFeature & { properties: GeoapifyProperties & { name: string } } =>
+        Boolean(f.properties?.name)
+      )
+      .map((f) => {
+        const p = f.properties;
         // GeoJSON: coordinates é [longitude, latitude]
         const [fLng, fLat] = f.geometry?.coordinates ?? [lng, lat];
 
@@ -278,7 +285,7 @@ async function fetchByCategories(
       });
 
   } catch (err) {
-    console.error('Erro ao buscar lugares no Geoapify:', err);
+    logger.error('Erro ao buscar lugares no Geoapify:', err);
     return [];
   }
 }
@@ -286,7 +293,7 @@ async function fetchByCategories(
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /** Monta endereço legível a partir das propriedades do Geoapify */
-function buildAddress(p: any): string {
+export function buildAddress(p: GeoapifyProperties): string {
   const parts = [
     p.address_line1,
     p.address_line2,

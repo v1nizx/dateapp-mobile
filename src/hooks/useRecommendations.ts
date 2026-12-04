@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { Place, PlaceFilters } from '../types/place';
 import { PlacesService } from '../services/placeService';
+import { logger } from '../utils/logger';
 
 interface UseRecommendationsReturn {
     places: Place[];
@@ -26,7 +27,7 @@ export function useRecommendations(): UseRecommendationsReturn {
         } catch (err) {
             const message = err instanceof Error ? err.message : 'Erro ao buscar recomendações';
             setError(message);
-            console.error('useRecommendations error:', err);
+            logger.error('useRecommendations error:', err);
         } finally {
             setLoading(false);
         }
