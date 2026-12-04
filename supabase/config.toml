@@ -1,0 +1,7 @@
+project_id = "dateapp-mobile"
+
+[functions.ai-recommend]
+verify_jwt = true
+
+[functions.places-proxy]
+verify_jwt = true

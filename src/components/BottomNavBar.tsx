@@ -9,7 +9,7 @@ import { colors, typography, spacing, radius } from '../styles/theme';
 type NavProp = NativeStackNavigationProp<RootStackParamList>;
 
 type NavItem = {
-    key: 'Home' | 'Planos' | 'Perfil';
+    key: 'Home' | 'Perfil';
     icon: keyof typeof Ionicons.glyphMap;
     iconActive: keyof typeof Ionicons.glyphMap;
     label: string;
@@ -17,7 +17,6 @@ type NavItem = {
 
 const NAV_ITEMS: NavItem[] = [
     { key: 'Home',   icon: 'home-outline',     iconActive: 'home',       label: 'Home'   },
-    { key: 'Planos', icon: 'sparkles-outline',  iconActive: 'sparkles',   label: 'Planos' },
     { key: 'Perfil', icon: 'person-outline',    iconActive: 'person',     label: 'Perfil' },
 ];
 
@@ -34,7 +33,7 @@ export function BottomNavBar() {
                     <TouchableOpacity
                         key={key}
                         style={styles.item}
-                        onPress={() => { if (!isActive) navigation.navigate(key as any); }}
+                        onPress={() => { if (!isActive) navigation.navigate(key); }}
                         activeOpacity={0.7}
                     >
                         <View style={[styles.iconWrapper, isActive && styles.iconWrapperActive]}>

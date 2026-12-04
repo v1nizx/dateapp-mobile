@@ -220,14 +220,8 @@ export const HomeScreen: React.FC = () => {
         if (!isPremium && isLimitReached) {
             Alert.alert(
                 'Limite diário atingido 😊',
-                'Você usou todas as 5 buscas gratuitas de hoje!\n\nVolte amanhã ou assine o Plano Premium para buscas ilimitadas.',
-                [
-                    { text: 'Voltar amanhã', style: 'cancel' },
-                    {
-                        text: '✨ Ver Plano Premium',
-                        onPress: () => navigation.navigate('Planos'),
-                    },
-                ]
+                'Você usou todas as 5 buscas gratuitas de hoje!\n\nVolte amanhã para descobrir novos lugares.',
+                [{ text: 'Entendi', style: 'cancel' }]
             );
             return;
         }
@@ -255,15 +249,10 @@ export const HomeScreen: React.FC = () => {
             longitude: location.longitude,
         };
 
-        // Buscar recomendações e registrar uso
+        // Buscar recomendações e sincronizar contador com o servidor
         await searchPlaces(filters);
         await registerSearch();
     };
-
-    if (places.length < 8) {
-  // opcional: mostrar aviso discreto
-        console.log('Alguns lugares sugeridos não foram encontrados e foram removidos.');
-    }
 
     const canSearch = selectedBudget && selectedExperience && selectedTime;
 
@@ -552,15 +541,11 @@ export const HomeScreen: React.FC = () => {
                                 </Text>
                             </View>
                         ) : !isPremium && isLimitReached ? (
-                            <TouchableOpacity
-                                style={styles.upgradeBanner}
-                                onPress={() => navigation.navigate('Planos')}
-                                activeOpacity={0.85}
-                            >
-                                <Text style={styles.upgradeBannerText}>
-                                    ✨ Assine o Premium para buscas ilimitadas
+                            <View style={styles.searchCounterRow}>
+                                <Text style={styles.searchCounterText}>
+                                    Limite diário atingido — volte amanhã 💕
                                 </Text>
-                            </TouchableOpacity>
+                            </View>
                         ) : (
                             <Text style={styles.helperText}>
                                 {canSearch

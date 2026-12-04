@@ -19,8 +19,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/RootNavigator';
 import { colors, typography, spacing, radius, shadows } from '../styles/theme';
 
-import { auth } from '../config/firebase';
-import { createUserWithEmailAndPassword, updateProfile } from 'firebase/auth';
+import { supabase } from '../lib/supabase';
+import { getAuthErrorMessage } from '../lib/authErrors';
+import { logger } from '../utils/logger';
 
 type RegisterScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Register'>;
 
@@ -73,41 +74,32 @@ export function RegisterScreen() {
 
         setLoading(true);
         try {
-            console.log('[Register] Iniciando criação de conta para:', email.trim());
-            console.log('[Register] auth object:', auth);
+            // O nome de exibição vai em user_metadata (o trigger cria a linha em profiles)
+            const { data, error } = await supabase.auth.signUp({
+                email: email.trim(),
+                password,
+                options: { data: { display_name: name.trim() } },
+            });
+            if (error) throw error;
 
-            const userCredential = await createUserWithEmailAndPassword(
-                auth,
-                email.trim(),
-                password
-            );
-
-            console.log('[Register] Usuário criado:', userCredential.user.uid);
-
-            // Salva o nome de exibição no perfil do Firebase
-            await updateProfile(userCredential.user, { displayName: name.trim() });
-
-            console.log('[Register] Perfil atualizado com nome:', name.trim());
+            if (!data.session) {
+                Alert.alert(
+                    'Confirme seu e-mail 📧',
+                    'Enviamos um link de confirmação. Depois de confirmar, faça login.',
+                    [{ text: 'OK', onPress: () => navigation.navigate('Login') }]
+                );
+                return;
+            }
 
             Alert.alert(
                 'Cadastro realizado! 🎉',
                 `Bem-vindo(a), ${name.trim()}!`,
                 [{ text: 'Continuar', onPress: () => navigation.navigate('Home') }]
             );
-        } catch (error: any) {
-            console.error('[Register] Erro completo:', JSON.stringify(error, null, 2));
-            console.error('[Register] Código do erro:', error.code);
-            console.error('[Register] Mensagem:', error.message);
-
-            if (error.code === 'auth/email-already-in-use') {
-                Alert.alert('E-mail já cadastrado', 'Este e-mail já está em uso. Faça login em vez disso.');
-            } else if (error.code === 'auth/invalid-email') {
-                Alert.alert('E-mail inválido', 'Por favor, informe um e-mail válido.');
-            } else if (error.code === 'auth/network-request-failed') {
-                Alert.alert('Sem conexão', 'Verifique sua internet e tente novamente.');
-            } else {
-                Alert.alert('Erro', `Código: ${error.code}\n${error.message}`);
-            }
+        } catch (error: unknown) {
+            const authErr = error as { code?: string; message?: string };
+            logger.warn('[Register] erro:', authErr?.code, authErr?.message);
+            Alert.alert('Não foi possível cadastrar', getAuthErrorMessage(authErr));
         } finally {
             setLoading(false);
         }

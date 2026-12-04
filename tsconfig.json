@@ -6,6 +6,6 @@
   "exclude": [
     "node_modules",
     "plugins",
-    "src/supabase/functions"
+    "supabase"
   ]
 }

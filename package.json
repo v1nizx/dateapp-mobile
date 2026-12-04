@@ -8,7 +8,9 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "build:preview": "eas build --profile preview --platform android",
-    "build:prod": "eas build --profile production --platform android"
+    "build:prod": "eas build --profile production --platform android",
+    "typecheck": "tsc --noEmit",
+    "test": "jest"
   },
   "dependencies": {
     "@expo-google-fonts/be-vietnam-pro": "^0.4.1",
@@ -19,6 +21,7 @@
     "@react-native-google-signin/google-signin": "^16.1.2",
     "@react-navigation/native": "^7.3.13",
     "@react-navigation/native-stack": "^7.18.5",
+    "@supabase/supabase-js": "^2.109.0",
     "expo": "~54.0.37",
     "expo-auth-session": "~7.0.11",
     "expo-build-properties": "~1.0.10",
@@ -31,17 +34,19 @@
     "expo-status-bar": "~3.0.9",
     "expo-updates": "~29.0.20",
     "expo-web-browser": "~15.0.11",
-    "firebase": "^10.12.0",
-    "openai": "^6.49.0",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-native": "0.81.5",
     "react-native-safe-area-context": "~5.6.0",
     "react-native-screens": "~4.16.0",
+    "react-native-url-polyfill": "^4.0.0",
     "react-native-web": "^0.21.0"
   },
   "devDependencies": {
+    "@types/jest": "^30.0.0",
     "@types/react": "~19.1.10",
+    "jest": "^30.5.2",
+    "ts-jest": "^29.4.15",
     "typescript": "~5.9.3"
   },
   "private": true

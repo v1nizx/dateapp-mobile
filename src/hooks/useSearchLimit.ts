@@ -1,25 +1,18 @@
 /**
- * useSearchLimit — Controla o limite de buscas diárias para o plano gratuito.
+ * useSearchLimit — Sincroniza o contador de buscas diárias com o servidor (Supabase).
  *
- * Regras:
- *  - Plano Free: máximo de 5 buscas por dia (por usuário/conta).
- *  - Plano Premium: sem limite.
- *  - O contador é salvo no AsyncStorage por usuário (search_limit_{userId})
- *    e resetado automaticamente quando a data muda (à meia-noite local).
+ * A regra de bloqueio real é aplicada na Edge Function `ai-recommend` via RPC
+ * `consume_search` na tabela `public.search_usage` (fuso America/Sao_Paulo).
+ * Este hook apenas lê o uso atual para exibir na UI.
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { usePlan } from '../context/PlanContext';
 import { useAuth } from '../context/AuthContext';
+import { supabase } from '../lib/supabase';
+import { logger } from '../utils/logger';
 
-const BASE_STORAGE_KEY = 'search_limit';
-const MAX_FREE_SEARCHES = 5;
-
-interface SearchLimitData {
-    count: number;
-    date: string; // 'YYYY-MM-DD'
-}
+export const MAX_FREE_SEARCHES = 5;
 
 interface UseSearchLimitReturn {
     /** Buscas restantes hoje (null = ilimitado para premium) */
@@ -28,18 +21,22 @@ interface UseSearchLimitReturn {
     isLimitReached: boolean;
     /** Buscas já usadas hoje */
     usedToday: number;
-    /** Registra uma nova busca — chame APÓS a busca completar com sucesso */
+    /** Sincroniza o contador com o servidor após uma busca */
     registerSearch: () => Promise<void>;
-    /** Reseta o contador (útil para testes) */
-    resetCounter: () => Promise<void>;
+    /** Recarrega o contador direto do servidor */
+    refreshUsage: () => Promise<void>;
 }
 
-function getTodayString(): string {
-    const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+/** Retorna a data atual no formato YYYY-MM-DD no fuso America/Sao_Paulo. */
+export function getTodayDateString(now: Date = new Date()): string {
+    try {
+        return now.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    } catch {
+        const y = now.getFullYear();
+        const m = String(now.getMonth() + 1).padStart(2, '0');
+        const d = String(now.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    }
 }
 
 export function useSearchLimit(): UseSearchLimitReturn {
@@ -47,69 +44,47 @@ export function useSearchLimit(): UseSearchLimitReturn {
     const { user } = useAuth();
     const [usedToday, setUsedToday] = useState(0);
 
-    const userId = user?.uid || 'guest';
-    const storageKey = `${BASE_STORAGE_KEY}_${userId}`;
-
-    // ── Carrega o contador do AsyncStorage ao montar ou trocar de usuário ──────────
-    useEffect(() => {
-        if (isPremium) return; // premium não precisa controlar
-
-        async function loadCounter() {
-            try {
-                const raw = await AsyncStorage.getItem(storageKey);
-                if (!raw) {
-                    setUsedToday(0);
-                    return;
-                }
-                const data: SearchLimitData = JSON.parse(raw);
-                const today = getTodayString();
-
-                // Se a data salva é de outro dia, reseta o contador
-                if (data.date !== today) {
-                    await AsyncStorage.removeItem(storageKey);
-                    setUsedToday(0);
-                } else {
-                    setUsedToday(data.count);
-                }
-            } catch {
-                // Se der erro na leitura, começa do zero
-                setUsedToday(0);
-            }
+    const refreshUsage = useCallback(async () => {
+        if (isPremium || !user?.uid) {
+            setUsedToday(0);
+            return;
         }
 
-        loadCounter();
-    }, [isPremium, storageKey]);
-
-    // ── Registra uma nova busca ───────────────────────────────────────────────
-    const registerSearch = useCallback(async () => {
-        if (isPremium) return; // premium não conta
-
-        const today = getTodayString();
-        const newCount = usedToday + 1;
-
-        const data: SearchLimitData = { count: newCount, date: today };
         try {
-            await AsyncStorage.setItem(storageKey, JSON.stringify(data));
-        } catch {
-            // Silencioso — não bloqueia o uso em caso de erro de storage
+            const today = getTodayDateString();
+            const { data, error } = await supabase
+                .from('search_usage')
+                .select('count')
+                .eq('user_id', user.uid)
+                .eq('day', today)
+                .maybeSingle();
+
+            if (error) {
+                logger.warn('[useSearchLimit] erro ao ler search_usage:', error.message);
+                return;
+            }
+            setUsedToday(data?.count ?? 0);
+        } catch (err) {
+            logger.warn('[useSearchLimit] falha inesperada:', err);
         }
-        setUsedToday(newCount);
-    }, [isPremium, usedToday, storageKey]);
+    }, [isPremium, user?.uid]);
 
-    // ── Reseta o contador ─────────────────────────────────────────────────────
-    const resetCounter = useCallback(async () => {
-        await AsyncStorage.removeItem(storageKey);
-        setUsedToday(0);
-    }, [storageKey]);
+    useEffect(() => {
+        refreshUsage();
+    }, [refreshUsage]);
 
-    // ── Valores derivados ─────────────────────────────────────────────────────
+    const registerSearch = useCallback(async () => {
+        if (isPremium) return;
+        await refreshUsage();
+    }, [isPremium, refreshUsage]);
+
     if (isPremium) {
         return {
-            remaining: null,        // null = ilimitado
+            remaining: null,
             isLimitReached: false,
             usedToday: 0,
             registerSearch,
-            resetCounter,
+            refreshUsage,
         };
     }
 
@@ -121,6 +96,6 @@ export function useSearchLimit(): UseSearchLimitReturn {
         isLimitReached,
         usedToday,
         registerSearch,
-        resetCounter,
+        refreshUsage,
     };
 }

@@ -19,14 +19,10 @@ import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/RootNavigator';
 
-// Firebase
-import { auth } from '../config/firebase';
-import {
-    signInWithEmailAndPassword,
-    createUserWithEmailAndPassword,
-    GoogleAuthProvider,
-    signInWithCredential,
-} from 'firebase/auth';
+// Supabase
+import { supabase } from '../lib/supabase';
+import { getAuthErrorMessage } from '../lib/authErrors';
+import { logger } from '../utils/logger';
 
 // Google Sign-In Nativo (Play Services) — pronto para Play Store
 import {
@@ -37,33 +33,6 @@ import {
 } from '@react-native-google-signin/google-signin';
 
 type LoginScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Login'>;
-
-// ─── Traduz códigos de erro do Firebase ───────────────────────────────────────
-function getFirebaseErrorMessage(code: string): string {
-    switch (code) {
-        case 'auth/wrong-password':
-        case 'auth/invalid-credential':
-            return 'Senha incorreta. Verifique e tente novamente. 🔒';
-        case 'auth/user-not-found':
-            return 'Nenhuma conta encontrada com este e-mail. Cadastre-se primeiro! 📧';
-        case 'auth/invalid-email':
-            return 'E-mail inválido. Verifique o formato.';
-        case 'auth/user-disabled':
-            return 'Esta conta foi desativada. Entre em contato com o suporte.';
-        case 'auth/too-many-requests':
-            return 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente. ⏳';
-        case 'auth/network-request-failed':
-            return 'Sem conexão com a internet. Verifique sua rede. 🌐';
-        case 'auth/email-already-in-use':
-            return 'Este e-mail já está cadastrado. Faça login ou use outro e-mail.';
-        case 'auth/weak-password':
-            return 'Senha muito fraca. Use pelo menos 6 caracteres.';
-        case 'auth/operation-not-allowed':
-            return 'Método de login não permitido. Contate o suporte.';
-        default:
-            return 'Ocorreu um erro inesperado. Tente novamente.';
-    }
-}
 
 // ─── Componente de mensagem de erro ──────────────────────────────────────────
 interface ErrorBannerProps {
@@ -94,8 +63,8 @@ export function LoginScreen() {
     // Configura Google Sign-In nativo uma única vez
     useEffect(() => {
         GoogleSignin.configure({
-            // Web Client ID (tipo 3) — OBRIGATÓRIO para obter idToken válido no Firebase
-            // google-services.json: 453562375256-bponbkrug7n8264fgricic9adsgab8od
+            // Web Client ID (tipo 3) — OBRIGATÓRIO para obter idToken válido.
+            // O mesmo ID deve estar configurado no provedor Google do Supabase.
             webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
             offlineAccess: false,
             forceCodeForRefreshToken: false,
@@ -123,21 +92,34 @@ export function LoginScreen() {
         setLoading(true);
         try {
             if (isSignUp) {
-                await createUserWithEmailAndPassword(auth, email.trim(), password);
+                const { data, error } = await supabase.auth.signUp({
+                    email: email.trim(),
+                    password,
+                });
+                if (error) throw error;
+                if (!data.session) {
+                    // Confirmação de e-mail ativada no projeto
+                    setErrorMessage('Cadastro criado! Confirme seu e-mail para entrar. 📧');
+                    return;
+                }
             } else {
-                await signInWithEmailAndPassword(auth, email.trim(), password);
+                const { error } = await supabase.auth.signInWithPassword({
+                    email: email.trim(),
+                    password,
+                });
+                if (error) throw error;
             }
             navigation.navigate('Home');
-        } catch (error: any) {
-            console.error('Auth Error:', error.code, error.message);
-            const msg = getFirebaseErrorMessage(error.code);
-            setErrorMessage(msg);
+        } catch (error: unknown) {
+            const authErr = error as { code?: string; message?: string };
+            logger.warn('Auth Error:', authErr?.code, authErr?.message);
+            setErrorMessage(getAuthErrorMessage(authErr));
 
             // Destaca o campo com erro
-            const code: string = error.code ?? '';
-            if (code.includes('password') || code.includes('credential')) {
+            const code: string = authErr?.code ?? '';
+            if (code === 'invalid_credentials' || code === 'weak_password') {
                 setPasswordError(true);
-            } else if (code.includes('email') || code.includes('user-not-found')) {
+            } else if (code.includes('email')) {
                 setEmailError(true);
             }
         } finally {
@@ -164,15 +146,18 @@ export function LoginScreen() {
                 if (!idToken) {
                     throw new Error('idToken não retornado pelo Google');
                 }
-                const credential = GoogleAuthProvider.credential(idToken);
-                await signInWithCredential(auth, credential);
+                const { error } = await supabase.auth.signInWithIdToken({
+                    provider: 'google',
+                    token: idToken,
+                });
+                if (error) throw error;
                 navigation.navigate('Home');
             } else {
                 // Usuário cancelou — não mostra erro
-                console.log('[Google] signIn cancelado:', response);
+                logger.log('[Google] signIn cancelado:', response);
             }
-        } catch (error: any) {
-            console.error('[GoogleSignin] erro:', error);
+        } catch (error: unknown) {
+            logger.error('[GoogleSignin] erro:', error);
 
             if (isErrorWithCode(error)) {
                 switch (error.code) {
@@ -186,11 +171,11 @@ export function LoginScreen() {
                         setErrorMessage('Google Play Services não disponível neste dispositivo.');
                         break;
                     default:
-                        setErrorMessage(getFirebaseErrorMessage(error.code) ?? 'Falha no login com Google. Tente novamente.');
+                        setErrorMessage('Falha no login com Google. Tente novamente.');
                         break;
                 }
-            } else if (error.code?.startsWith?.('auth/')) {
-                setErrorMessage(getFirebaseErrorMessage(error.code));
+            } else if (typeof (error as { name?: string })?.name === 'string' && (error as { name: string }).name.startsWith('Auth')) {
+                setErrorMessage(getAuthErrorMessage(error as { code?: string; message?: string }));
             } else {
                 setErrorMessage('Falha no login com Google. Tente novamente.');
             }
