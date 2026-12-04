@@ -7,6 +7,59 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:453562375256:android:1539b83fed787360b53e2d",
+        "android_client_info": {
+          "package_name": "br.com.dateapp.mobile"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "453562375256-4b2hairc35ue1j2dd6oi7rsgcee607ej.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.com.dateapp.mobile",
+            "certificate_hash": "f782c158fc8d7b99f3e42f0f5a0dd6751f4f1673"
+          }
+        },
+        {
+          "client_id": "453562375256-iefgm2n9rabq65oc6040b7ksjubh5fdi.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.com.dateapp.mobile",
+            "certificate_hash": "92454fee40e080c5f14b3e5b2fd60d4a4f1142eb"
+          }
+        },
+        {
+          "client_id": "453562375256-tm2kauj6smpmr61t12jlb7cnpctsipji.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "br.com.dateapp.mobile",
+            "certificate_hash": "071b5220e199ab8b4302bc55dc9995a5be8555b3"
+          }
+        },
+        {
+          "client_id": "453562375256-bponbkrug7n8264fgricic9adsgab8od.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBNtAK71BYTa89M8i6EKfnjy9T829VxEwo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "453562375256-bponbkrug7n8264fgricic9adsgab8od.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:453562375256:android:584d394099862517b53e2d",
         "android_client_info": {
           "package_name": "com.dateapp.mobile"
@@ -19,14 +72,6 @@
           "android_info": {
             "package_name": "com.dateapp.mobile",
             "certificate_hash": "071b5220e199ab8b4302bc55dc9995a5be8555b3"
-          }
-        },
-        {
-          "client_id": "453562375256-uej33nmnqfse8l1035cd04vkg5ne9bf3.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "com.dateapp.mobile",
-            "certificate_hash": "92454fee40e080c5f14b3e5b2fd60d4a4f1142eb"
           }
         },
         {

@@ -26,14 +26,15 @@ import {
     createUserWithEmailAndPassword,
     GoogleAuthProvider,
     signInWithCredential,
-    AuthErrorCodes,
 } from 'firebase/auth';
 
-// expo-auth-session Google
-import * as Google from 'expo-auth-session/providers/google';
-import * as WebBrowser from 'expo-web-browser';
-
-WebBrowser.maybeCompleteAuthSession();
+// Google Sign-In Nativo (Play Services) — pronto para Play Store
+import {
+    GoogleSignin,
+    statusCodes,
+    isSuccessResponse,
+    isErrorWithCode,
+} from '@react-native-google-signin/google-signin';
 
 type LoginScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'Login'>;
 
@@ -83,33 +84,23 @@ export function LoginScreen() {
     const [password, setPassword] = useState('');
     const [showPassword, setShowPassword] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [googleLoading, setGoogleLoading] = useState(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
     const [emailError, setEmailError] = useState(false);
     const [passwordError, setPasswordError] = useState(false);
 
     const navigation = useNavigation<LoginScreenNavigationProp>();
 
-    // Google OAuth
-    const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
-        clientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,           // Expo Go / Web
-        androidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID, // build Android
-        iosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID,         // build iOS
-    });
-
+    // Configura Google Sign-In nativo uma única vez
     useEffect(() => {
-        if (response?.type === 'success') {
-            const { id_token } = response.params;
-            const credential = GoogleAuthProvider.credential(id_token);
-            setLoading(true);
-            setErrorMessage(null);
-            signInWithCredential(auth, credential)
-                .then(() => navigation.navigate('Home'))
-                .catch((error: any) => {
-                    setErrorMessage(getFirebaseErrorMessage(error.code));
-                })
-                .finally(() => setLoading(false));
-        }
-    }, [response]);
+        GoogleSignin.configure({
+            // Web Client ID (tipo 3) — OBRIGATÓRIO para obter idToken válido no Firebase
+            // google-services.json: 453562375256-bponbkrug7n8264fgricic9adsgab8od
+            webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+            offlineAccess: false,
+            forceCodeForRefreshToken: false,
+        });
+    }, []);
 
     const clearErrors = () => {
         setErrorMessage(null);
@@ -154,14 +145,61 @@ export function LoginScreen() {
         }
     };
 
-    const handleGoogleLogin = () => {
+    const handleGoogleLogin = async () => {
         clearErrors();
-        if (!request) {
-            setErrorMessage('Configurando autenticação com Google, aguarde...');
+
+        if (!process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID) {
+            setErrorMessage('Configuração do Google ausente. Verifique EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID no .env');
             return;
         }
-        promptAsync();
+
+        setGoogleLoading(true);
+        try {
+            await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+
+            const response = await GoogleSignin.signIn();
+
+            if (isSuccessResponse(response)) {
+                const idToken = response.data.idToken;
+                if (!idToken) {
+                    throw new Error('idToken não retornado pelo Google');
+                }
+                const credential = GoogleAuthProvider.credential(idToken);
+                await signInWithCredential(auth, credential);
+                navigation.navigate('Home');
+            } else {
+                // Usuário cancelou — não mostra erro
+                console.log('[Google] signIn cancelado:', response);
+            }
+        } catch (error: any) {
+            console.error('[GoogleSignin] erro:', error);
+
+            if (isErrorWithCode(error)) {
+                switch (error.code) {
+                    case statusCodes.SIGN_IN_CANCELLED:
+                        // cancelado pelo usuário — silencioso
+                        break;
+                    case statusCodes.IN_PROGRESS:
+                        setErrorMessage('Login já em andamento. Aguarde...');
+                        break;
+                    case statusCodes.PLAY_SERVICES_NOT_AVAILABLE:
+                        setErrorMessage('Google Play Services não disponível neste dispositivo.');
+                        break;
+                    default:
+                        setErrorMessage(getFirebaseErrorMessage(error.code) ?? 'Falha no login com Google. Tente novamente.');
+                        break;
+                }
+            } else if (error.code?.startsWith?.('auth/')) {
+                setErrorMessage(getFirebaseErrorMessage(error.code));
+            } else {
+                setErrorMessage('Falha no login com Google. Tente novamente.');
+            }
+        } finally {
+            setGoogleLoading(false);
+        }
     };
+
+    const isBusy = loading || googleLoading;
 
     return (
         <SafeAreaView style={styles.safeArea}>
@@ -204,18 +242,25 @@ export function LoginScreen() {
                             />
                         )}
 
-                        {/* ── Google Login ── */}
+                        {/* ── Google Login Nativo ── */}
                         <View style={styles.socialContainer}>
                             <TouchableOpacity
-                                style={styles.googleButton}
+                                style={[styles.googleButton, isBusy && styles.googleButtonDisabled]}
                                 onPress={handleGoogleLogin}
-                                disabled={loading}
+                                disabled={isBusy}
+                                activeOpacity={0.8}
                             >
-                                <Image
-                                    source={{ uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBpQjZA7Z-9yvle4Obl_BqFaMeTvhvVRM0kBRK9XJwnmfGcAkZwz13FJJ9FFw_105Ou1MSKXtTJa-ldF2JDmSSH7a3uMSvlFBuiFrjH2uP0qFpHdt6ORyc72gmwORKNdZlviQduKCoLKR0_im-QbS4vkrPb_pyvUClrqYzTbDcLDczWpv6Uwv9oQ4871Krl16lUOjm-f5VNzhU8yINTk63BTcgtf9AyDJne163OxPh3mhv1CUw3Vk2Z' }}
-                                    style={styles.socialIcon}
-                                />
-                                <Text style={styles.googleText}>Entrar com Google</Text>
+                                {googleLoading ? (
+                                    <ActivityIndicator size="small" color={colors.onSurface} />
+                                ) : (
+                                    <>
+                                        <Image
+                                            source={{ uri: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBpQjZA7Z-9yvle4Obl_BqFaMeTvhvVRM0kBRK9XJwnmfGcAkZwz13FJJ9FFw_105Ou1MSKXtTJa-ldF2JDmSSH7a3uMSvlFBuiFrjH2uP0qFpHdt6ORyc72gmwORKNdZlviQduKCoLKR0_im-QbS4vkrPb_pyvUClrqYzTbDcLDczWpv6Uwv9oQ4871Krl16lUOjm-f5VNzhU8yINTk63BTcgtf9AyDJne163OxPh3mhv1CUw3Vk2Z' }}
+                                            style={styles.socialIcon}
+                                        />
+                                        <Text style={styles.googleText}>Entrar com Google</Text>
+                                    </>
+                                )}
                             </TouchableOpacity>
                         </View>
 
@@ -240,7 +285,7 @@ export function LoginScreen() {
                                     autoCorrect={false}
                                     value={email}
                                     onChangeText={(t) => { setEmail(t); setEmailError(false); setErrorMessage(null); }}
-                                    editable={!loading}
+                                    editable={!isBusy}
                                 />
                             </View>
 
@@ -255,7 +300,7 @@ export function LoginScreen() {
                                         secureTextEntry={!showPassword}
                                         value={password}
                                         onChangeText={(t) => { setPassword(t); setPasswordError(false); setErrorMessage(null); }}
-                                        editable={!loading}
+                                        editable={!isBusy}
                                     />
                                     <TouchableOpacity
                                         style={styles.eyeButton}
@@ -274,10 +319,10 @@ export function LoginScreen() {
 
                             {/* Botão Entrar */}
                             <TouchableOpacity
-                                style={[styles.loginButton, loading && styles.loginButtonLoading]}
+                                style={[styles.loginButton, isBusy && styles.loginButtonLoading]}
                                 activeOpacity={0.85}
                                 onPress={() => handleEmailAuth(false)}
-                                disabled={loading}
+                                disabled={isBusy}
                             >
                                 {loading ? (
                                     <ActivityIndicator color={colors.onPrimary} />
@@ -433,6 +478,9 @@ const styles = StyleSheet.create({
         borderRadius: radius.full,
         borderWidth: 1,
         borderColor: colors.outlineVariant,
+    },
+    googleButtonDisabled: {
+        opacity: 0.6,
     },
     socialIcon: {
         width: 20,

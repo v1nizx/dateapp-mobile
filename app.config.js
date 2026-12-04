@@ -17,11 +17,11 @@ module.exports = {
     },
     ios: {
       supportsTablet: true,
-      bundleIdentifier: 'com.dateapp.mobile',
+      bundleIdentifier: 'br.com.dateapp.mobile',
       // googleServicesFile: './GoogleService-Info.plist', // habilitar quando tiver iOS
     },
     android: {
-      package: 'com.dateapp.mobile',
+      package: 'br.com.dateapp.mobile',
       versionCode: 2,
       permissions: [
         'ACCESS_COARSE_LOCATION',
@@ -50,7 +50,23 @@ module.exports = {
     },
     plugins: [
       'expo-font',
+      // expo-web-browser não é mais necessário para login Google nativo
+      // mas mantido caso use linking em outros fluxos
       'expo-web-browser',
+      '@react-native-google-signin/google-signin',
+      [
+        'expo-build-properties',
+        {
+          android: {
+            kotlinVersion: '2.1.21',
+            compileSdkVersion: 35,
+            targetSdkVersion: 35,
+          },
+          ios: {
+            deploymentTarget: '15.1',
+          },
+        },
+      ],
       [
         'expo-location',
         {
@@ -58,22 +74,8 @@ module.exports = {
             'O DateApp precisa da sua localização para encontrar lugares românticos próximos a você.',
         },
       ],
-      [
-        'react-native-google-mobile-ads',
-        {
-          // IDs reais do AdMob (console.admob.google.com)
-          // Para testes, use os IDs de teste do Google:
-          //   Android: ca-app-pub-3940256099942544~3347511713
-          //   iOS:     ca-app-pub-3940256099942544~1458002511
-          androidAppId: process.env.EXPO_PUBLIC_ADMOB_ANDROID_APP_ID || 'ca-app-pub-3940256099942544~3347511713',
-          iosAppId: process.env.EXPO_PUBLIC_ADMOB_IOS_APP_ID || 'ca-app-pub-3940256099942544~1458002511',
-          // Delay de inicialização para SKAdNetwork (iOS)
-          delay_app_measurement_init: false,
-          // Conteúdo adulto: false para app familiar
-          user_tracking_usage_description: 'Este identificador será usado para exibir anúncios personalizados.',
-          sk_ad_network_items: [],
-        },
-      ],
+      // react-native-google-mobile-ads removido temporariamente — incompatível com Kotlin 2.0.21 do SDK 54 (play-services-ads 25.4.0 Kotlin 2.3)
+      // Reativar após Expo suportar Kotlin 2.3 ou com downgrade pinado
     ],
   },
 };
