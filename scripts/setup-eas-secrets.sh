@@ -76,7 +76,7 @@ create_eas_env() {
     fi
 
     echo -e "${GREEN}[+] Criando EAS Environment Variable ($environment):${NC} $name"
-    $EAS_CMD env:create "$environment" --name "$name" --value "$value" --visibility secret --force --non-interactive --scope project || {
+    $EAS_CMD env:create "$environment" --name "$name" --value "$value" --visibility plaintext --type string --force --non-interactive --scope project || {
         echo -e "${YELLOW}[!] Falha ao criar/atualizar a variável $name no ambiente $environment.${NC}"
     }
 }
@@ -116,7 +116,7 @@ case "$OPCAO" in
             for env_target in "${ENV_LIST[@]}"; do
                 echo -e "\n${BLUE}=== Configurando ambiente: $env_target ===${NC}"
                 for var in "${VARS[@]}"; do
-                    val=$(grep -E "^${var}=" "$ENV_FILE" | cut -d '=' -f2- | tr -d '"' | tr -d "'")
+                    val=$(grep -E "^${var}=" "$ENV_FILE" | head -n 1 | cut -d '=' -f2- | tr -d '"' | tr -d "'" | tr -d '\r' || true)
                     if [ -n "$val" ]; then
                         create_eas_env "$var" "$val" "$env_target"
                     fi
