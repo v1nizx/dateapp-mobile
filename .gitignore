@@ -1,14 +1,16 @@
 # ── Dependências ──────────────────────────────────────────────────────────────
-node_modules/
+node_modules
 
 # ── Expo ──────────────────────────────────────────────────────────────────────
-.expo/
-dist/
-web-build/
+.expo
+dist
+web-build
+date-app-mobile
+.agents
 
 # ── Build nativo ──────────────────────────────────────────────────────────────
-android/
-ios/
+android
+ios
 *.jks
 *.p8
 *.p12
@@ -40,4 +42,3 @@ yarn-error.*
 # ── SO ────────────────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
-eas.json
