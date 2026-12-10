@@ -13,6 +13,15 @@ export function json(body: unknown, status = 200): Response {
     });
 }
 
+/** Remove espaços, quebras de linha e aspas acidentais de secrets do painel. */
+export function cleanSecret(...names: string[]): string | undefined {
+    for (const name of names) {
+        const val = Deno.env.get(name)?.trim().replace(/^["']|["']$/g, '');
+        if (val) return val;
+    }
+    return undefined;
+}
+
 /** Cliente com service_role (somente servidor — nunca exposto ao app). */
 export function adminClient(): SupabaseClient {
     return createClient(

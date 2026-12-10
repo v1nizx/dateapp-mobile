@@ -563,7 +563,7 @@ export const HomeScreen: React.FC = () => {
                                 <Text style={styles.errorEmoji}>😔</Text>
                                 <Text style={styles.errorTitle}>Ops! Algo deu errado</Text>
                                 <Text style={styles.errorText}>
-                                    Ocorreu um erro inesperado. Por favor, entre em contato com o suporte.
+                                    {error || 'Ocorreu um erro inesperado. Por favor, tente novamente.'}
                                 </Text>
                                 <View style={styles.errorButtons}>
                                     <TouchableOpacity

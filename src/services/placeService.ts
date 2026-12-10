@@ -112,22 +112,32 @@ function buildPromptWithRealPlaces(
   };
 
   const placesList = realPlaces
-    .map((p, i) =>
-      `${i + 1}. ${p.name} | ${p.address} | lat: ${p.lat}, lng: ${p.lng} | rating: ${p.rating}`
-    )
+    .map((p, i) => {
+      const tags = p.categories
+        .filter(c => c.startsWith('catering.'))
+        .map(c => c.replace(/^catering\./, ''))
+        .slice(0, 4)
+        .join(', ');
+      const tagSuffix = tags ? ` | tags: ${tags}` : '';
+      return `${i + 1}. ${p.name} | ${p.address} | lat: ${p.lat}, lng: ${p.lng} | rating: ${p.rating}${tagSuffix}`;
+    })
     .join('\n');
 
-  // Bloco de restrição de subcategoria — inserido ANTES das regras críticas
-  const subtypeBlock = filters.cuisineSubtype
-    ? `
-## 🚫 RESTRIÇÃO DE CULINÁRIA — LEIA COM ATENÇÃO:
-O usuário escolheu especificamente: **${filters.cuisineSubtype.toUpperCase()}**
+  const subtypeLabel = filters.cuisineSubtype
+    ? GASTRONOMY_SUBTYPES.find(s => s.key === filters.cuisineSubtype)?.label ?? filters.cuisineSubtype
+    : null;
 
-REGRA ABSOLUTA: Inclua SOMENTE estabelecimentos que sirvam essa culinária.
-- ✅ Permitido: restaurantes, lanchonetes ou quiosques que sirvam ${filters.cuisineSubtype}
-- ❌ PROIBIDO: qualquer lugar que NÃO seja ${filters.cuisineSubtype} (ex: se o usuário quer sushi, REJEITE Bob's, Subway, McDonald's, hamburguerias, pizzarias, etc.)
-- ❌ PROIBIDO: incluir um lugar "parecido" ou "próximo" — se não for ${filters.cuisineSubtype}, EXCLUA da lista.
-- Se houver menos de 5 lugares compatíveis na lista, retorne APENAS os compatíveis (pode retornar menos de 10).
+  // Bloco de prioridade de subcategoria — inserido ANTES das regras críticas
+  const subtypeBlock = subtypeLabel
+    ? `
+## 🍴 PREFERÊNCIA DE CULINÁRIA:
+O usuário escolheu especificamente: **${subtypeLabel.toUpperCase()}**
+
+REGRAS DE SELEÇÃO:
+- ✅ PRIORIDADE MÁXIMA: estabelecimentos que sirvam ${subtypeLabel} (pelo nome, pelas tags ou por conhecimento do local).
+- ❌ EVITE redes de fast food claramente incompatíveis com ${subtypeLabel} (ex: se quer sushi, rejeite hamburguerias/pizzarias/fast food).
+- Se houver poucos lugares explicitamente de ${subtypeLabel} na lista, selecione os que melhor se encaixam ou costumam oferecer opções compatíveis no cardápio (pode retornar entre 2 e 6 lugares).
+- Só retorne "places": [] se realmente NENHUM lugar da lista for minimamente compatível com ${subtypeLabel}.
 `
     : '';
 
@@ -154,8 +164,8 @@ ${filters.ambiente ? `- Clima desejado: ${filters.ambiente}` : ''}
 
 ## REGRAS CRÍTICAS:
 1. NÃO altere name, address, latitude nem longitude — use EXATAMENTE os valores da lista.
-2. Retorne entre 5 e 8 lugares — priorizando qualidade e aderência aos critérios.
-3. ${filters.cuisineSubtype ? `REJEITE qualquer lugar que não seja ${filters.cuisineSubtype}. Sem exceções.` : `Os lugares DEVEM refletir o perfil de orçamento "${filters.budget}".`}
+2. Retorne entre 3 e 8 lugares — priorizando qualidade e aderência aos critérios.
+3. ${subtypeLabel ? `Priorize lugares compatíveis com ${subtypeLabel} e descarte opções claramente incompatíveis.` : `Os lugares DEVEM refletir o perfil de orçamento "${filters.budget}".`}
 
 Retorne APENAS JSON válido:
 {
@@ -227,42 +237,56 @@ async function getAIRecommendations(filters: PlaceFilters): Promise<Place[]> {
     throw new Error('Resposta inválida do provider de IA (sem JSON)');
   }
   const parsed = JSON.parse(jsonMatch[0]) as { places?: AIPlaceResponse[] };
-  const aiPlaces: AIPlaceResponse[] = parsed.places ?? [];
+  const aiPlaces: AIPlaceResponse[] = Array.isArray(parsed.places) ? parsed.places : [];
+
+  if (aiPlaces.length === 0) {
+    const subtypeName = filters.cuisineSubtype
+      ? GASTRONOMY_SUBTYPES.find(s => s.key === filters.cuisineSubtype)?.label ?? filters.cuisineSubtype
+      : null;
+    throw new Error(
+      subtypeName
+        ? `Não encontramos opções de ${subtypeName} com esses filtros nesta região.\n\nTente ampliar a distância ou escolher outro tipo de comida.`
+        : 'Não encontramos lugares para esses filtros.\n\nTente ampliar a distância ou ajustar suas preferências.'
+    );
+  }
 
   // 3. Mescla: dados reais (Geoapify) + conteúdo criativo (IA)
   //    Geoapify sempre tem prioridade sobre o que a IA retornou
-  return aiPlaces.map((aiPlace, idx) => {
-    // Tenta casar pelo nome; fallback para o índice correspondente
-    const real = realPlaces.find(
-      r => r.name.toLowerCase() === aiPlace.name?.toLowerCase()
-    ) ?? realPlaces[idx];
+  return aiPlaces
+    .map((aiPlace, idx) => {
+      // Tenta casar pelo nome; fallback para o índice correspondente
+      const real = realPlaces.find(
+        r => r.name.toLowerCase() === aiPlace.name?.toLowerCase()
+      ) ?? realPlaces[idx];
+      if (!real) return null;
 
-    return {
-      id: `place-${Date.now()}-${idx}`,
-      name:              real.name,
-      address:           real.address,
-      neighborhood:      aiPlace.neighborhood ?? '',
-      latitude:          real.lat,
-      longitude:         real.lng,
-      budget:            filters.budget,
-      type:              filters.type,
-      cuisineSubtype:    filters.cuisineSubtype ?? null,
-      period:            filters.period,
-      priceRange:        filters.budget,
-      distanceKm:        real.distance ? real.distance / 1000 : null,
-      cuisineType:       aiPlace.cuisineType ?? null,
-      rating:            real.rating,
-      openingHours:      aiPlace.openingHours ?? 'Consultar horários',
-      description:       aiPlace.description ?? '',
-      suggestedActivity: aiPlace.romanticActivity ?? '',
-      specialTip:        aiPlace.specialTip ?? '',
-      aiRecommended:     true,
-      temEstacionamento: aiPlace.temEstacionamento ?? false,
-      acessivel:         aiPlace.acessivel ?? false,
-      tags:              ['romântico'],
-      imageUrl:          '',
-    } as Place;
-  });
+      return {
+        id: `place-${Date.now()}-${idx}`,
+        name:              real.name,
+        address:           real.address,
+        neighborhood:      aiPlace.neighborhood ?? '',
+        latitude:          real.lat,
+        longitude:         real.lng,
+        budget:            filters.budget,
+        type:              filters.type,
+        cuisineSubtype:    filters.cuisineSubtype ?? null,
+        period:            filters.period,
+        priceRange:        filters.budget,
+        distanceKm:        real.distance ? real.distance / 1000 : null,
+        cuisineType:       aiPlace.cuisineType ?? null,
+        rating:            real.rating,
+        openingHours:      aiPlace.openingHours ?? 'Consultar horários',
+        description:       aiPlace.description ?? '',
+        suggestedActivity: aiPlace.romanticActivity ?? '',
+        specialTip:        aiPlace.specialTip ?? '',
+        aiRecommended:     true,
+        temEstacionamento: aiPlace.temEstacionamento ?? false,
+        acessivel:         aiPlace.acessivel ?? false,
+        tags:              ['romântico'],
+        imageUrl:          '',
+      } as Place;
+    })
+    .filter((p): p is Place => p !== null);
 }
 
 // ─── PlacesService ────────────────────────────────────────────────────────────

@@ -1,11 +1,22 @@
 // Proxy de IA: mantém as chaves (Groq/OpenRouter) no servidor e aplica o limite diário.
-import { adminClient, corsHeaders, json, requireUser } from '../_shared/utils.ts';
+import { adminClient, cleanSecret, corsHeaders, json, requireUser } from '../_shared/utils.ts';
 
-const GROQ_MODEL = 'openai/gpt-oss-20b';
+const GROQ_MODELS = ['openai/gpt-oss-20b', 'llama-3.3-70b-versatile'];
 // Modelo gratuito (sufixo :free). Pode ser trocado sem novo deploy via secret OPENROUTER_MODEL.
 const OPENROUTER_MODEL = Deno.env.get('OPENROUTER_MODEL') ?? 'meta-llama/llama-3.3-70b-instruct:free';
 const DAILY_LIMIT = Number(Deno.env.get('DAILY_SEARCH_LIMIT') ?? '5');
 const MAX_PROMPT_CHARS = 20_000;
+
+function hasRecommendedPlaces(content: string): boolean {
+    try {
+        const match = content.match(/\{[\s\S]*\}/);
+        if (!match) return false;
+        const parsed = JSON.parse(match[0]) as { places?: unknown };
+        return Array.isArray(parsed.places) && parsed.places.length > 0;
+    } catch {
+        return false;
+    }
+}
 
 async function callProvider(
     url: string,
@@ -77,17 +88,26 @@ Deno.serve(async (req) => {
         return json({ error: 'daily_limit_reached', limit: DAILY_LIMIT, used: row?.used ?? DAILY_LIMIT }, 429);
     }
 
-    const groqKey = Deno.env.get('GROQ_API_KEY');
-    const orKey = Deno.env.get('OPENROUTER_API_KEY');
+    const groqKey = cleanSecret('GROQ_API_KEY', 'GROQ_KEY', 'EXPO_PUBLIC_GROQ_API_KEY');
+    const orKey = cleanSecret('OPENROUTER_API_KEY', 'OPENROUTER_KEY', 'EXPO_PUBLIC_OPENROUTER_API_KEY');
+
+    if (!groqKey && !orKey) {
+        const envNames = Object.keys(Deno.env.toObject()).filter((k) => !k.startsWith('SUPABASE_'));
+        console.error('[ai-recommend] Nenhuma chave IA encontrada. Env vars visíveis:', envNames.join(','));
+    }
 
     let content: string | null = null;
     let lastStatus = 0;
 
     if (groqKey) {
-        try {
-            content = await callProvider('https://api.groq.com/openai/v1/chat/completions', groqKey, GROQ_MODEL, system, prompt);
-        } catch (e) {
-            lastStatus = (e as { status?: number }).status ?? 0;
+        for (const model of GROQ_MODELS) {
+            try {
+                content = await callProvider('https://api.groq.com/openai/v1/chat/completions', groqKey, model, system, prompt);
+                if (content) break;
+            } catch (e) {
+                lastStatus = (e as { status?: number }).status ?? 0;
+                console.error(`[ai-recommend] Groq (${model}) falhou com status:`, lastStatus);
+            }
         }
     }
     if (content === null && orKey) {
@@ -109,6 +129,13 @@ Deno.serve(async (req) => {
         // Falha dos provedores não deve gastar a busca do usuário.
         await admin.rpc('refund_search', { p_user: user.id, p_day: day });
         return json({ error: 'ai_unavailable', status: lastStatus }, lastStatus === 429 ? 429 : 502);
+    }
+
+    if (!hasRecommendedPlaces(content)) {
+        // Busca sem recomendações não deve consumir a cota diária do usuário.
+        console.warn('[ai-recommend] IA retornou lista vazia de lugares; reembolsando busca.');
+        await admin.rpc('refund_search', { p_user: user.id, p_day: day });
+        return json({ content, used: Math.max(0, (row.used ?? 1) - 1), limit: DAILY_LIMIT });
     }
 
     return json({ content, used: row.used, limit: DAILY_LIMIT });

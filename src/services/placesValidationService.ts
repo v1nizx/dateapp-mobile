@@ -60,11 +60,57 @@ const GEO_CATEGORIES_BY_BUDGET: Record<string, Record<BudgetTier, string>> = {
   },
 };
 
-function getCategoriesByBudget(type: string, budget: BudgetTier, hasCuisineSubtype: boolean): string {
-  // ⚠️ Quando há subcategoria de culinária (sushi, pizza, etc.), SEMPRE busca em
-  // catering.restaurant — nunca em fast_food — para não trazer redes irrelevantes.
+const CUISINE_GEO_CATEGORIES: Record<string, string> = {
+  churrasco:       'catering.restaurant.barbecue,catering.restaurant.steak_house',
+  sushi:           'catering.restaurant.sushi,catering.restaurant.japanese',
+  pizza:           'catering.restaurant.pizza,catering.fast_food.pizza',
+  hamburguer:      'catering.restaurant.burger,catering.fast_food.burger',
+  'frutos-do-mar': 'catering.restaurant.seafood',
+  italiana:        'catering.restaurant.italian,catering.restaurant.pizza',
+  nordestina:      'catering.restaurant.regional,catering.restaurant.brazilian',
+  mexicana:        'catering.restaurant.mexican',
+  vegetariana:     'catering.restaurant.vegetarian',
+  doceria:         'catering.cafe.dessert,catering.cafe.cake,catering.ice_cream,catering.cafe',
+};
+
+const CUISINE_KEYWORDS: Record<string, string[]> = {
+  churrasco:       ['churrasc', 'espet', 'brasa', 'picanha', 'grill', 'steak', 'parrilla', 'boi', 'carne', 'barbecue', 'bbq'],
+  sushi:           ['sushi', 'japon', 'temak', 'yakisoba', 'oriental', 'ramen', 'izakaya', 'poke', 'sashimi', 'nori', 'sakura', 'yoshi'],
+  pizza:           ['pizza', 'pizzaria', 'forno', 'napoli', 'calzone'],
+  hamburguer:      ['burger', 'burguer', 'hamburg', 'smash', 'lanche', 'sandwich'],
+  'frutos-do-mar': ['frutos do mar', 'seafood', 'peixe', 'peixaria', 'camarao', 'caranguejo', 'marisco', 'ostras', 'cabana', 'fish'],
+  italiana:        ['italian', 'pasta', 'massa', 'trattoria', 'cantina', 'risoto', 'lasanha', 'osteria', 'pizza'],
+  nordestina:      ['nordest', 'regional', 'sertao', 'tapioca', 'baiao', 'carne de sol', 'cuscuz', 'bode', 'maranhense', 'brazilian', 'brasileir'],
+  mexicana:        ['mexic', 'taco', 'burrito', 'nacho', 'guacamole', 'tequila', 'tex-mex', 'chili', 'chilli'],
+  vegetariana:     ['vegetar', 'vegan', 'salada', 'natural', 'organico', 'saudavel', 'fit', 'green', 'bowl'],
+  doceria:         ['doce', 'doceria', 'bolo', 'torta', 'confeitaria', 'sorvete', 'gelato', 'acai', 'chocolat', 'brownie', 'brigadeiro', 'patisserie', 'dessert', 'ice_cream', 'padaria'],
+};
+
+function normalizeText(text: string): string {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+export function matchesCuisineSubtype(place: Pick<RealPlace, 'name' | 'categories'>, cuisineSubtype?: string): boolean {
+  if (!cuisineSubtype) return false;
+  const keywords = CUISINE_KEYWORDS[cuisineSubtype];
+  if (!keywords?.length) return false;
+  const haystack = normalizeText(`${place.name} ${place.categories.join(' ')}`);
+  return keywords.some(kw => haystack.includes(kw));
+}
+
+function getBroadCategoriesForSubtype(cuisineSubtype?: string): string {
+  if (cuisineSubtype === 'hamburguer' || cuisineSubtype === 'pizza') {
+    return 'catering.restaurant,catering.fast_food';
+  }
+  if (cuisineSubtype === 'doceria') {
+    return 'catering.cafe,catering.ice_cream,catering.restaurant';
+  }
+  return 'catering.restaurant,catering.cafe';
+}
+
+function getCategoriesByBudget(type: string, budget: BudgetTier, hasCuisineSubtype: boolean, cuisineSubtype?: string): string {
   if (hasCuisineSubtype && type === 'gastronomia') {
-    return 'catering.restaurant,catering.cafe';
+    return getBroadCategoriesForSubtype(cuisineSubtype);
   }
   const byType = GEO_CATEGORIES_BY_BUDGET[type];
   if (!byType) return 'catering.restaurant';
@@ -155,7 +201,7 @@ export async function fetchRealPlaces(filters: {
 }): Promise<RealPlace[]> {
   const budget = (filters.budget as BudgetTier) ?? '$$';
   const hasCuisineSubtype = Boolean(filters.cuisineSubtype);
-  const categories = getCategoriesByBudget(filters.type, budget, hasCuisineSubtype);
+  const categories = getCategoriesByBudget(filters.type, budget, hasCuisineSubtype, filters.cuisineSubtype);
 
   const radiusMap: Record<string, number> = {
     perto:  3_000,
@@ -164,13 +210,46 @@ export async function fetchRealPlaces(filters: {
   };
   const radius = radiusMap[filters.distancia ?? 'medio'];
 
-  // ── Retry automático com raio 2× se não houver resultados ──────────────────
-  let places = await fetchByCategories(
-    categories,
-    filters.latitude,
-    filters.longitude,
-    radius,
-  );
+  // ── Busca específica por culinária no Geoapify + fallback amplo ───────────
+  // Muitos locais no Brasil não têm a tag cuisine=* preenchida no OSM, então
+  // combinamos resultados da categoria específica com a busca ampla priorizando
+  // correspondências por categoria ou nome.
+  const specificCategories =
+    filters.type === 'gastronomia' && filters.cuisineSubtype
+      ? CUISINE_GEO_CATEGORIES[filters.cuisineSubtype]
+      : undefined;
+
+  const specificPlaceIds = new Set<string>();
+  let places: RealPlace[] = [];
+
+  if (specificCategories) {
+    const specificPlaces = await fetchByCategories(
+      specificCategories,
+      filters.latitude,
+      filters.longitude,
+      radius,
+    );
+    for (const p of specificPlaces) {
+      specificPlaceIds.add(p.placeId);
+      places.push(p);
+    }
+  }
+
+  if (places.length < 5) {
+    const broadPlaces = await fetchByCategories(
+      categories,
+      filters.latitude,
+      filters.longitude,
+      radius,
+    );
+    const seen = new Set(places.map(p => p.placeId));
+    for (const p of broadPlaces) {
+      if (!seen.has(p.placeId)) {
+        seen.add(p.placeId);
+        places.push(p);
+      }
+    }
+  }
 
   // ── Filtra fast food irrelevante quando há subcategoria de culinária ─────
   places = filterBySubtype(places, filters.cuisineSubtype);
@@ -206,23 +285,24 @@ export async function fetchRealPlaces(filters: {
     const dataScore = (p.name && p.address) ? 1 : 0.5;
 
     const score = distScore * 0.4 + openScore * 0.3 + popScore * 0.2 + dataScore * 0.1;
-    return { place: p, score };
+    const isCuisineMatch =
+      hasCuisineSubtype &&
+      (specificPlaceIds.has(p.placeId) || matchesCuisineSubtype(p, filters.cuisineSubtype));
+
+    return { place: p, score, rankScore: score + (isCuisineMatch ? 1 : 0) };
   });
 
-  // Ordena pelo score mas adiciona leve aleatoriedade nos top-30
-  // para garantir variedade entre buscas consecutivas com os mesmos filtros.
-  // O seed é baseado no timestamp (milissegundos) para que cada busca
-  // produza uma ordenação diferente mesmo com filtros idênticos.
+  // Ordena priorizando correspondências da culinária e score contextual
   const top30 = scored
-    .sort((a, b) => b.score - a.score)
+    .sort((a, b) => b.rankScore - a.rankScore)
     .slice(0, 30);
 
-  // Embaralha com peso: os melhores ficam no topo, mas o random range
-  // é maior (0.25) para garantir mais variação entre buscas repetidas.
+  // Embaralha com peso mantendo matches de culinária no topo
+  const poolSize = hasCuisineSubtype ? 12 : 8;
   const shuffled = top30
-    .map(item => ({ item, rand: item.score + Math.random() * 0.25 }))
+    .map(item => ({ item, rand: item.rankScore + Math.random() * 0.25 }))
     .sort((a, b) => b.rand - a.rand)
-    .slice(0, 8)   // pool de 8 entregue à IA — equilibra variedade e custo de tokens
+    .slice(0, poolSize)
     .map(({ item }) => item);
 
   return shuffled.map(s => {
