@@ -1,4 +1,17 @@
-import { getAuthErrorMessage } from '../authErrors';
+import { getAuthErrorMessage, normalizeSupabaseUrl } from '../authErrors';
+
+describe('normalizeSupabaseUrl', () => {
+    it('remove espaços, quebras de linha e sufixos como /rest/v1/', () => {
+        expect(normalizeSupabaseUrl('https://zfhqxifxrvkzdvfidusf.supabase.co/rest/v1/\r\n')).toBe(
+            'https://zfhqxifxrvkzdvfidusf.supabase.co',
+        );
+        expect(normalizeSupabaseUrl('https://zfhqxifxrvkzdvfidusf.supabase.co/')).toBe(
+            'https://zfhqxifxrvkzdvfidusf.supabase.co',
+        );
+        expect(normalizeSupabaseUrl('')).toBeUndefined();
+        expect(normalizeSupabaseUrl(undefined)).toBeUndefined();
+    });
+});
 
 describe('getAuthErrorMessage', () => {
     it('traduz credenciais inválidas', () => {

@@ -1,7 +1,20 @@
+/** Remove espaços/\r e sufixos acidentais de sub-rotas (ex.: /rest/v1/) da URL do Supabase. */
+export function normalizeSupabaseUrl(raw: string | undefined): string | undefined {
+    const cleaned = raw
+        ?.trim()
+        .replace(/\/(rest|auth|functions|storage|realtime)\/v1\/?$/i, '')
+        .replace(/\/+$/, '');
+    return cleaned || undefined;
+}
+
 /** Traduz erros do Supabase Auth para mensagens amigáveis em português. */
 export function getAuthErrorMessage(error: { code?: string; message?: string; status?: number } | null | undefined): string {
     const code = error?.code ?? '';
     const msg = (error?.message ?? '').toLowerCase();
+
+    if (msg.includes('nonce') || msg.includes('audience') || msg.includes('id_token')) {
+        return 'Falha na validação do login Google no servidor. Verifique a configuração do provedor Google.';
+    }
 
     switch (code) {
         case 'invalid_credentials':
@@ -13,9 +26,12 @@ export function getAuthErrorMessage(error: { code?: string; message?: string; st
             return 'Este e-mail já está cadastrado. Faça login ou use outro e-mail.';
         case 'weak_password':
             return 'Senha muito fraca. Use pelo menos 6 caracteres.';
-        case 'validation_failed':
         case 'email_address_invalid':
             return 'E-mail inválido. Verifique o formato.';
+        case 'validation_failed':
+            return msg.includes('email')
+                ? 'E-mail inválido. Verifique o formato.'
+                : 'Dados inválidos. Verifique as informações e tente novamente.';
         case 'over_request_rate_limit':
         case 'over_email_send_rate_limit':
             return 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente. ⏳';

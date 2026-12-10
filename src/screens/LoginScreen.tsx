@@ -65,7 +65,7 @@ export function LoginScreen() {
         GoogleSignin.configure({
             // Web Client ID (tipo 3) — OBRIGATÓRIO para obter idToken válido.
             // O mesmo ID deve estar configurado no provedor Google do Supabase.
-            webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+            webClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim(),
             offlineAccess: false,
             forceCodeForRefreshToken: false,
         });
@@ -130,7 +130,7 @@ export function LoginScreen() {
     const handleGoogleLogin = async () => {
         clearErrors();
 
-        if (!process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID) {
+        if (!process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim()) {
             setErrorMessage('Configuração do Google ausente. Verifique EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID no .env');
             return;
         }
@@ -171,7 +171,7 @@ export function LoginScreen() {
                         setErrorMessage('Google Play Services não disponível neste dispositivo.');
                         break;
                     default:
-                        setErrorMessage('Falha no login com Google. Tente novamente.');
+                        setErrorMessage(`Falha no login com Google (código ${error.code}). Tente novamente.`);
                         break;
                 }
             } else if (typeof (error as { name?: string })?.name === 'string' && (error as { name: string }).name.startsWith('Auth')) {
