@@ -1,126 +1,118 @@
-# 💕 Roteiro Surpresa - Mobile App
+# 💕 DateApp — Mobile App
 
-Aplicativo mobile para casais descobrirem experiências românticas únicas em São Luís/MA, usando inteligência artificial para recomendações personalizadas e precisas.
+Aplicativo mobile para casais descobrirem experiências românticas únicas perto de onde estão, combinando lugares reais (Geoapify) com curadoria por inteligência artificial (Groq / OpenRouter) via **Supabase Edge Functions**.
 
 ![React Native](https://img.shields.io/badge/React_Native-0.81-blue)
 ![Expo](https://img.shields.io/badge/Expo-54-black)
-![Firebase](https://img.shields.io/badge/Firebase-10-orange)
-![Groq AI](https://img.shields.io/badge/Groq-llama--3.3--70b-green)
+![Supabase](https://img.shields.io/badge/Supabase-Postgres_%2B_Edge_Functions-3ECF8E)
+![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6)
 
 ## ✨ Funcionalidades
 
-- 🎯 **Filtros personalizados** — Orçamento, tipo de experiência, período do dia
-- 🎵 **Filtros avançados** — Clima (íntimo/animado/tranquilo), distância, acessibilidade, estacionamento
-- 🤖 **IA Groq (llama-3.3-70b)** — Recomendações inteligentes de lugares reais, com endereços e coordenadas verificadas
-- 📍 **Geolocalização** — Encontra lugares próximos a você
+- 🔐 **Autenticação** — Login com Google Sign-In nativo (`@react-native-google-signin/google-signin`) e e-mail/senha via Supabase Auth
+- 🎯 **Filtros personalizados** — Orçamento (`Econômico`, `Moderado`, `Premium`), tipo de experiência, subcategoria de culinária (10 tipos) e período do dia
+- 🎵 **Filtros avançados** — Clima (`Íntimo`, `Animado`, `Tranquilo`), distância máxima, estacionamento e acessibilidade
+- 📍 **Geolocalização obrigatória** — Solicita permissão de localização antes de recomendar lugares próximos
+- 🤖 **Recomendações reais + IA** — Busca estabelecimentos reais via `places-proxy` (Geoapify) e gera descrições, dicas românticas e horários via `ai-recommend` (Groq + fallback OpenRouter)
+- 🛡️ **Cota diária no servidor** — Controle atômico de buscas diárias por usuário no Postgres (`public.search_usage`) com reembolso automático em caso de falha ou lista vazia
 - 🗺️ **Abertura de mapas** — Link direto para Google Maps ou Apple Maps com coordenadas exatas
 
 ## 🛠️ Tecnologias
 
 | Tecnologia | Uso |
 |---|---|
-| React Native 0.81 | Framework mobile |
-| Expo 54 | Plataforma de desenvolvimento |
+| React Native 0.81 + Expo 54 | Framework mobile |
 | TypeScript | Tipagem estática |
-| Firebase 10 | Infraestrutura (Auth, Firestore — expansão futura) |
-| Groq AI — llama-3.3-70b | Recomendações via IA (gratuito) |
-| expo-location | Geolocalização nativa |
-| expo-linear-gradient | Gradientes visuais |
+| Supabase (Auth, Postgres, Edge Functions) | Autenticação, perfis, cota diária e proxies de API |
+| Geoapify Places API | Busca de estabelecimentos reais (via Edge Function `places-proxy`) |
+| Groq / OpenRouter | Curadoria e recomendações por IA (via Edge Function `ai-recommend`) |
+| `@react-native-google-signin/google-signin` | Login Google nativo |
+| `expo-location` | Geolocalização nativa |
+| `expo-linear-gradient` | Gradientes visuais |
 
 ## 🚀 Instalação
 
-> **Requisito:** Node.js 20+. Se usar nvm, rode `nvm use 20` antes.
+> **Requisito:** Node.js 20+. Se usar `nvm`, rode `nvm use 20` antes.
 
 ```bash
 # Clone o repositório
-git clone https://github.com/seu-usuario/dateapp-mobile.git
+git clone https://github.com/v1nizx/dateapp-mobile.git
 cd dateapp-mobile
 
 # Instale as dependências
 npm install
 
+# Configure o .env a partir do exemplo
+cp .env.example .env
+
 # Inicie o app
 npm start
 ```
 
-Se tiver o erro `configs.toReversed is not a function`, você está usando Node 18. Corrija com:
-
-```bash
-export NVM_DIR="$HOME/.nvm" && source "$NVM_DIR/nvm.sh" && nvm use 20 && npm start
-```
-
-Para não repetir isso, defina o Node 20 como padrão:
-
-```bash
-nvm alias default 20
-```
-
 ## ⚙️ Configuração
 
-Edite `src/config/env.ts`:
+### 1. Variáveis do app mobile (`.env` / EAS)
 
-```typescript
-export const ENV = {
-    // Firebase (já configurado)
-    FIREBASE_API_KEY: '...',
-    FIREBASE_AUTH_DOMAIN: '...',
-    FIREBASE_PROJECT_ID: '...',
-    FIREBASE_STORAGE_BUCKET: '...',
-    FIREBASE_MESSAGING_SENDER_ID: '...',
-    FIREBASE_APP_ID: '...',
-    FIREBASE_MEASUREMENT_ID: '...',
+Preencha `.env` (veja [`.env.example`](.env.example) e [`docs/eas_secrets_setup.md`](docs/eas_secrets_setup.md)):
 
-    // Groq AI — gratuito em: https://console.groq.com/keys
-    GROQ_API_KEY: 'sua-chave-groq',
-};
+```env
+EXPO_PUBLIC_SUPABASE_URL=https://<seu-projeto>.supabase.co
+EXPO_PUBLIC_SUPABASE_ANON_KEY=<sua-anon-key>
+EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=<seu-web-client-id>.apps.googleusercontent.com
 ```
 
-> **Por que Groq no app?** O Firebase Spark (plano gratuito) não permite que Cloud Functions
-> façam chamadas HTTP externas. A chave Groq fica no app por ora.
-> Para produção com muitos usuários, migre para o plano Blaze e mova a chave para uma Cloud Function.
+> **Segurança:** As chaves de **Geoapify**, **Groq** e **OpenRouter** **não ficam no app**. Elas são configuradas exclusivamente como secrets das Edge Functions no Supabase. Nunca coloque `service_role` no cliente.
+
+### 2. Secrets das Edge Functions (Supabase)
+
+```bash
+supabase secrets set \
+  GEOAPIFY_API_KEY=... \
+  GROQ_API_KEY=... \
+  OPENROUTER_API_KEY=...
+```
+
+Para aplicar migrations e publicar Edge Functions:
+
+```bash
+supabase db push
+supabase functions deploy places-proxy
+supabase functions deploy ai-recommend
+```
 
 ## 📁 Estrutura do Projeto
 
 ```
 src/
-├── components/          # Componentes reutilizáveis
-│   ├── ChipButton.tsx   # Chip de seleção
-│   ├── FacilityChip.tsx # Chip de facilidades (estacionamento, acessível)
-│   ├── FeatureItem.tsx  # Item de feature na seção "Como funciona"
-│   ├── PrimaryButton.tsx
-│   └── SectionCard.tsx  # Card de seção
-├── config/
-│   └── env.ts           # Firebase config + chave Groq AI
-├── hooks/
-│   └── useRecommendations.ts  # Hook de estado para busca de lugares
-├── lib/
-│   └── firebase.ts      # Inicialização do Firebase
-├── screens/
-│   └── HomeScreen.tsx   # Tela principal
-├── services/
-│   └── placeService.ts  # Integração Groq AI + geolocalização
-├── styles/
-│   └── theme.ts         # Design system (cores, espaçamentos, tipografia)
-└── types/
-    └── place.ts         # Tipos TypeScript
+├── components/              # Componentes reutilizáveis (ChipButton, SectionCard, BottomNavBar, ...)
+├── context/                 # AuthContext e PlanContext
+├── hooks/                   # useRecommendations e useSearchLimit
+├── lib/                     # Cliente Supabase e mapeamento de erros de autenticação
+├── navigation/              # RootNavigator (stack de telas)
+├── screens/                 # Welcome, LocationPermission, Login, Register, Home, Perfil, Planos
+├── services/                # placeService (IA + localização) e placesValidationService (Geoapify)
+├── styles/                  # Design system (cores, espaçamentos, tipografia)
+├── types/                   # Tipos TypeScript
+└── utils/                   # Logger e utilitários de mapa
+
+supabase/
+├── functions/
+│   ├── _shared/utils.ts     # Auth, CORS, client admin e leitura de secrets
+│   ├── places-proxy/        # Proxy autenticado para Geoapify Places API
+│   └── ai-recommend/        # Proxy autenticado de IA com limite diário e reembolso
+└── migrations/              # Migrations SQL (profiles, search_usage, RLS, hardening)
 ```
-
-## 🤖 Como funciona a IA
-
-O `placeService.ts` monta um prompt estruturado com os filtros do usuário e chama o modelo `llama-3.3-70b-versatile` via API Groq. O prompt inclui:
-
-- Critérios de orçamento, tipo, período e distância
-- **Regras estritas de endereço** — proíbe ruas com nome do estabelecimento, exige vias reais verificáveis no Google Maps
-- Solicitação de coordenadas lat/lon por lugar para abertura precisa no mapa
-- `response_format: json_object` para garantir saída JSON sempre válida
 
 ## 📱 Scripts
 
 ```bash
-npm start          # Inicia o Expo (requer Node 20+)
-npm run android    # Abre no Android
-npm run ios        # Abre no iOS
-npm run web        # Abre no navegador
+npm start            # Inicia o Expo (requer Node 20+)
+npm run android      # Executa no Android
+npm run ios          # Executa no iOS
+npm run typecheck    # Validação de tipos TypeScript
+npm test             # Executa a suíte de testes Jest
+npm run build:preview # Build APK de preview via EAS
+npm run build:prod    # Build AAB de produção via EAS
 ```
 
 ## 📄 Licença

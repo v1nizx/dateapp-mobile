@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -21,12 +22,13 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 export function BottomNavBar() {
+    const insets = useSafeAreaInsets();
     const navigation = useNavigation<NavProp>();
     const route = useRoute();
     const currentRoute = route.name;
 
     return (
-        <View style={styles.container}>
+        <View style={[styles.container, { paddingBottom: Math.max(insets.bottom, 10) }]}>
             {NAV_ITEMS.map(({ key, icon, iconActive, label }) => {
                 const isActive = currentRoute === key;
                 return (
@@ -62,7 +64,6 @@ const styles = StyleSheet.create({
         borderTopLeftRadius: radius.xl,
         borderTopRightRadius: radius.xl,
         paddingTop: 10,
-        paddingBottom: Platform.OS === 'ios' ? 24 : 10,
         shadowColor: '#000',
         shadowOffset: { width: 0, height: -2 },
         shadowOpacity: 0.06,

@@ -33,7 +33,7 @@ export const PrimaryButton: React.FC<PrimaryButtonProps> = ({
                 end={{ x: 1, y: 0 }}
                 style={styles.gradient}
             >
-                <Text style={styles.text} numberOfLines={1} adjustsFontSizeToFit>
+                <Text style={styles.text} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.85}>
                     {emoji ? `${emoji}  ` : ''}{title}
                 </Text>
             </LinearGradient>
@@ -55,13 +55,13 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
-        paddingVertical: spacing.lg,
-        paddingHorizontal: spacing.xxl,
+        paddingVertical: spacing.md,
+        paddingHorizontal: spacing.lg,
         borderRadius: radius.full,
     },
     text: {
         color: colors.textOnPrimary,
-        fontSize: fontSize.lg,
+        fontSize: fontSize.md,
         fontWeight: '700',
         letterSpacing: 0.3,
         textAlign: 'center',

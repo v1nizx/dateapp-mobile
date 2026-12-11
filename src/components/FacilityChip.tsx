@@ -34,11 +34,9 @@ const styles = StyleSheet.create({
         backgroundColor: colors.card,
         borderRadius: radius.full,
         paddingVertical: spacing.sm,
-        paddingHorizontal: spacing.lg,
+        paddingHorizontal: spacing.md,
         borderWidth: 1.5,
         borderColor: colors.chipBorderDefault,
-        marginRight: spacing.sm,
-        marginBottom: spacing.sm,
     },
     selected: {
         borderColor: colors.primary,

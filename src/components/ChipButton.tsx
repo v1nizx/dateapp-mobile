@@ -1,6 +1,6 @@
 import React from 'react';
 import { TouchableOpacity, Text, StyleSheet } from 'react-native';
-import { colors, radius, spacing, fontSize, shadows } from '../styles/theme';
+import { colors, radius, spacing, fonts, shadows } from '../styles/theme';
 
 interface ChipButtonProps {
     emoji: string;
@@ -26,8 +26,9 @@ export const ChipButton: React.FC<ChipButtonProps> = ({
             <Text style={styles.emoji}>{emoji}</Text>
             <Text
                 style={[styles.label, selected && styles.labelSelected]}
-                numberOfLines={2}
-                textBreakStrategy="simple"
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
             >
                 {label}
             </Text>
@@ -35,6 +36,8 @@ export const ChipButton: React.FC<ChipButtonProps> = ({
                 <Text
                     style={[styles.sublabel, selected && styles.sublabelSelected]}
                     numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
                 >
                     {sublabel}
                 </Text>
@@ -46,13 +49,13 @@ export const ChipButton: React.FC<ChipButtonProps> = ({
 const styles = StyleSheet.create({
     container: {
         flex: 1,
+        minWidth: 0,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: colors.chipDefault,
         borderRadius: radius.lg,
-        paddingVertical: spacing.md,
-        paddingHorizontal: spacing.sm,
-        minWidth: 80,
+        paddingVertical: spacing.sm,
+        paddingHorizontal: 6,
         borderWidth: 1.5,
         borderColor: colors.chipBorderDefault,
         ...shadows.small,
@@ -63,26 +66,27 @@ const styles = StyleSheet.create({
         borderWidth: 2,
     },
     emoji: {
-        fontSize: 24,
-        marginBottom: spacing.xs,
+        fontSize: 22,
+        marginBottom: 4,
     },
     label: {
         fontSize: 12,
-        fontWeight: '600',
+        fontFamily: fonts.semiBold,
         color: colors.textMuted,
         textAlign: 'center',
         lineHeight: 16,
     },
     labelSelected: {
         color: colors.primary,
-        fontWeight: '700',
+        fontFamily: fonts.bold,
     },
     sublabel: {
-        fontSize: fontSize.xs,
-        fontWeight: '400',
+        fontSize: 11,
+        fontFamily: fonts.regular,
         color: colors.textMuted,
         textAlign: 'center',
         marginTop: 2,
+        lineHeight: 14,
     },
     sublabelSelected: {
         color: colors.primary,

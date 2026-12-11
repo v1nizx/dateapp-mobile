@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
     View,
     Text,
@@ -6,6 +6,7 @@ import {
     ScrollView,
     StatusBar,
     TouchableOpacity,
+    Pressable,
     Modal,
     LayoutAnimation,
     Platform,
@@ -13,6 +14,7 @@ import {
     ActivityIndicator,
     Alert,
     Linking,
+    AppState,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -174,6 +176,9 @@ export const HomeScreen: React.FC = () => {
     // Estados de localização
     const [locationStatus, setLocationStatus] = useState<'idle' | 'loading' | 'granted' | 'denied'>('idle');
     const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+    const [showLocationModal, setShowLocationModal] = useState(false);
+    const [pendingSearchAfterLocation, setPendingSearchAfterLocation] = useState(false);
+    const [locationDeniedPermanently, setLocationDeniedPermanently] = useState(false);
 
     // Hooks
     const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -181,27 +186,97 @@ export const HomeScreen: React.FC = () => {
     const { places, loading, error, searchPlaces, clearPlaces } = useRecommendations();
     const { remaining, isLimitReached, registerSearch } = useSearchLimit();
 
+    // Verifica silenciosamente se o usuário já concedeu permissão de localização
+    const syncExistingLocation = useCallback(async () => {
+        const existing = await PlacesService.getExistingLocation();
+        if (existing) {
+            setUserLocation(existing);
+            setLocationStatus('granted');
+            setLocationDeniedPermanently(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        syncExistingLocation();
+        const sub = AppState.addEventListener('change', (nextState) => {
+            if (nextState === 'active') {
+                syncExistingLocation();
+            }
+        });
+        return () => sub.remove();
+    }, [syncExistingLocation]);
+
     const toggleAdvancedFilters = () => {
         LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
         setShowAdvancedFilters(!showAdvancedFilters);
     };
 
-    const handleLocationRequest = async () => {
+    const runSearchWithLocation = async (location: { latitude: number; longitude: number }) => {
+        if (!selectedBudget || !selectedExperience || !selectedTime) return;
+
+        const filters = {
+            budget: BUDGET_MAP[selectedBudget],
+            type: TYPE_MAP[selectedExperience],
+            period: (selectedTime === 'day' ? 'dia' : 'noite') as 'dia' | 'noite',
+            ambiente: selectedVibe ? VIBE_MAP[selectedVibe] : undefined,
+            distancia: selectedDistance ? DISTANCE_MAP[selectedDistance] : undefined,
+            cuisineSubtype: selectedExperience === 'gastronomy' && selectedCuisine ? selectedCuisine : undefined,
+            temEstacionamento: hasParking || undefined,
+            acessivel: isAccessible || undefined,
+            latitude: location.latitude,
+            longitude: location.longitude,
+        };
+
+        await searchPlaces(filters);
+        await registerSearch();
+    };
+
+    const handleLocationRequest = async (autoSearchAfter = false) => {
         setLocationStatus('loading');
         try {
             const location = await PlacesService.getCurrentLocation();
             setUserLocation(location);
             setLocationStatus('granted');
-            Alert.alert('Sucesso!', 'Localização obtida com sucesso! 📍');
+            setLocationDeniedPermanently(false);
+            setShowLocationModal(false);
+            setPendingSearchAfterLocation(false);
+
+            if (autoSearchAfter) {
+                await runSearchWithLocation(location);
+            } else {
+                Alert.alert('Sucesso!', 'Localização obtida com sucesso! 📍');
+            }
         } catch (err) {
+            const locErr = err as { type?: string; canAskAgain?: boolean };
             setLocationStatus('denied');
-            // Usar localização padrão de São Luís
-            setUserLocation(PlacesService.getDefaultLocation());
-            Alert.alert(
-                'Aviso',
-                'Não foi possível obter sua localização. Usaremos São Luís como referência.',
-                [{ text: 'OK' }]
-            );
+
+            if (locErr?.type === 'PERMISSION_DENIED') {
+                const blockedForever = locErr.canAskAgain === false;
+                setLocationDeniedPermanently(blockedForever);
+
+                if (blockedForever) {
+                    Alert.alert(
+                        'Localização necessária 📍',
+                        'A permissão de localização foi bloqueada. Ative nas configurações do aparelho para buscar lugares perto de você.',
+                        [
+                            { text: 'Cancelar', style: 'cancel' },
+                            { text: 'Abrir Configurações', onPress: () => Linking.openSettings() },
+                        ]
+                    );
+                } else {
+                    Alert.alert(
+                        'Localização necessária 📍',
+                        'Precisamos da sua localização para recomendar lugares perto de você. Autorize para continuar.',
+                        [{ text: 'OK' }]
+                    );
+                }
+            } else {
+                Alert.alert(
+                    'Localização indisponível',
+                    'Não foi possível obter sua localização agora. Verifique se o GPS está ativado e tente novamente.',
+                    [{ text: 'OK' }]
+                );
+            }
         }
     };
 
@@ -226,39 +301,30 @@ export const HomeScreen: React.FC = () => {
             return;
         }
 
-        // Obter localização se ainda não tiver (mas sem pedir permissão automaticamente agora)
+        // Exige localização autorizada antes de buscar recomendações
         let location = userLocation;
-        if (!location) {
-            // Usa localização padrão silenciosamente se o usuário ainda não permitiu.
-            // Para pedir permissão, o usuário deve clicar explicitamente no botão de localização.
-            location = PlacesService.getDefaultLocation();
-            setUserLocation(location);
+        if (locationStatus !== 'granted' || !location) {
+            const existing = await PlacesService.getExistingLocation();
+            if (existing) {
+                location = existing;
+                setUserLocation(existing);
+                setLocationStatus('granted');
+                setLocationDeniedPermanently(false);
+            } else {
+                setPendingSearchAfterLocation(true);
+                setShowLocationModal(true);
+                return;
+            }
         }
 
-        // Montar filtros
-        const filters = {
-            budget: BUDGET_MAP[selectedBudget],
-            type: TYPE_MAP[selectedExperience],
-            period: (selectedTime === 'day' ? 'dia' : 'noite') as 'dia' | 'noite',
-            ambiente: selectedVibe ? VIBE_MAP[selectedVibe] : undefined,
-            distancia: selectedDistance ? DISTANCE_MAP[selectedDistance] : undefined,
-            cuisineSubtype: selectedExperience === 'gastronomy' && selectedCuisine ? selectedCuisine : undefined,
-            temEstacionamento: hasParking || undefined,
-            acessivel: isAccessible || undefined,
-            latitude: location.latitude,
-            longitude: location.longitude,
-        };
-
-        // Buscar recomendações e sincronizar contador com o servidor
-        await searchPlaces(filters);
-        await registerSearch();
+        await runSearchWithLocation(location);
     };
 
     const canSearch = selectedBudget && selectedExperience && selectedTime;
 
 
     return (
-        <SafeAreaView style={styles.container}>
+        <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
             <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
 
             <LinearGradient
@@ -302,14 +368,14 @@ export const HomeScreen: React.FC = () => {
                                 <ChipButton
                                     emoji="💎"
                                     label="Moderado"
-                                    sublabel="R$ 50 - R$ 150"
+                                    sublabel="R$ 50 - 150"
                                     selected={selectedBudget === 'moderate'}
                                     onPress={() => setSelectedBudget('moderate')}
                                 />
                                 <ChipButton
                                     emoji="👑"
                                     label="Premium"
-                                    sublabel="Acima de R$ 150"
+                                    sublabel="Acima R$ 150"
                                     selected={selectedBudget === 'premium'}
                                     onPress={() => setSelectedBudget('premium')}
                                 />
@@ -624,7 +690,8 @@ export const HomeScreen: React.FC = () => {
                                     <PrimaryButton
                                         title={locationStatus === 'loading' ? 'Obtendo...' : 'Permitir Localização'}
                                         emoji="📍"
-                                        onPress={handleLocationRequest}
+                                        onPress={() => handleLocationRequest(false)}
+                                        disabled={locationStatus === 'loading'}
                                     />
                                 </View>
                             )}
@@ -679,16 +746,22 @@ export const HomeScreen: React.FC = () => {
             <Modal
                 visible={showCuisineModal}
                 transparent
+                statusBarTranslucent
                 animationType="fade"
                 onRequestClose={() => setShowCuisineModal(false)}
             >
-                <TouchableOpacity
-                    style={styles.modalOverlay}
-                    activeOpacity={1}
-                    onPress={() => setShowCuisineModal(false)}
-                >
-                    {/* Card do modal — toque interno não fecha */}
-                    <TouchableOpacity activeOpacity={1} style={styles.modalCard}>
+                <View style={styles.modalOverlay}>
+                    <Pressable
+                        style={StyleSheet.absoluteFill}
+                        onPress={() => setShowCuisineModal(false)}
+                    />
+                    <View
+                        style={[
+                            styles.modalCard,
+                            { paddingBottom: Math.max(insets.bottom, spacing.md) + spacing.md },
+                        ]}
+                    >
+                        <View style={styles.modalHandle} />
                         {/* Cabeçalho */}
                         <View style={styles.modalHeader}>
                             <Text style={styles.modalTitle}>🍴 Que tipo de comida?</Text>
@@ -702,7 +775,11 @@ export const HomeScreen: React.FC = () => {
                         </View>
 
                         {/* Grade de opções */}
-                        <ScrollView showsVerticalScrollIndicator={false}>
+                        <ScrollView
+                            style={styles.modalScroll}
+                            showsVerticalScrollIndicator={false}
+                            bounces={false}
+                        >
                             {/* Opção "Qualquer" */}
                             <TouchableOpacity
                                 style={[
@@ -753,8 +830,86 @@ export const HomeScreen: React.FC = () => {
                                 </TouchableOpacity>
                             ))}
                         </ScrollView>
-                    </TouchableOpacity>
-                </TouchableOpacity>
+                    </View>
+                </View>
+            </Modal>
+
+            {/* ── Modal de localização obrigatória para busca ────────────────── */}
+            <Modal
+                visible={showLocationModal}
+                transparent
+                statusBarTranslucent
+                animationType="fade"
+                onRequestClose={() => {
+                    setShowLocationModal(false);
+                    setPendingSearchAfterLocation(false);
+                }}
+            >
+                <View style={styles.modalOverlayCenter}>
+                    <Pressable
+                        style={StyleSheet.absoluteFill}
+                        onPress={() => {
+                            if (locationStatus !== 'loading') {
+                                setShowLocationModal(false);
+                                setPendingSearchAfterLocation(false);
+                            }
+                        }}
+                    />
+                    <View style={styles.locationModalCard}>
+                        <View style={styles.locationIcon}>
+                            <Text style={styles.locationEmoji}>📍</Text>
+                        </View>
+                        <Text style={styles.locationModalTitle}>
+                            Ative sua localização
+                        </Text>
+                        <Text style={styles.locationModalSubtitle}>
+                            {locationDeniedPermanently
+                                ? 'Para recomendar lugares perto de você, ative a permissão de localização nas configurações do aparelho.'
+                                : 'Para encontrar os melhores lugares perto de você, precisamos da sua permissão de localização antes de buscar.'}
+                        </Text>
+
+                        {locationDeniedPermanently ? (
+                            <TouchableOpacity
+                                style={styles.locationModalPrimaryBtn}
+                                activeOpacity={0.85}
+                                onPress={() => Linking.openSettings()}
+                            >
+                                <Text style={styles.locationModalPrimaryText}>
+                                    ⚙️ Abrir Configurações
+                                </Text>
+                            </TouchableOpacity>
+                        ) : (
+                            <TouchableOpacity
+                                style={[
+                                    styles.locationModalPrimaryBtn,
+                                    locationStatus === 'loading' && styles.locationModalBtnDisabled,
+                                ]}
+                                activeOpacity={0.85}
+                                disabled={locationStatus === 'loading'}
+                                onPress={() => handleLocationRequest(pendingSearchAfterLocation)}
+                            >
+                                {locationStatus === 'loading' ? (
+                                    <ActivityIndicator color={colors.textOnPrimary} size="small" />
+                                ) : (
+                                    <Text style={styles.locationModalPrimaryText}>
+                                        📍 Permitir Localização
+                                    </Text>
+                                )}
+                            </TouchableOpacity>
+                        )}
+
+                        <TouchableOpacity
+                            style={styles.locationModalCancelBtn}
+                            disabled={locationStatus === 'loading'}
+                            onPress={() => {
+                                setShowLocationModal(false);
+                                setPendingSearchAfterLocation(false);
+                            }}
+                        >
+                            <Text style={styles.locationModalCancelText}>Agora não</Text>
+                        </TouchableOpacity>
+                    </View>
+                </View>
             </Modal>
         </SafeAreaView>
     );
@@ -835,21 +990,21 @@ const styles = StyleSheet.create({
     chipRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        gap: spacing.sm,
+        gap: spacing.xs,
     },
     chipRowSmall: {
         flexDirection: 'row',
         justifyContent: 'center',
-        gap: spacing.sm,
-        marginTop: spacing.sm,
+        gap: spacing.xs,
+        marginTop: spacing.xs,
     },
     chipRowTime: {
         flexDirection: 'row',
         justifyContent: 'center',
-        gap: spacing.lg,
+        gap: spacing.sm,
     },
     chipGrid: {
-        gap: spacing.sm,
+        gap: spacing.xs,
     },
 
     // ── Botão que abre o modal de culinária ───────────────────────────────────
@@ -885,19 +1040,95 @@ const styles = StyleSheet.create({
         backgroundColor: 'rgba(0,0,0,0.55)',
         justifyContent: 'flex-end',
     },
+    modalOverlayCenter: {
+        flex: 1,
+        backgroundColor: 'rgba(0,0,0,0.55)',
+        justifyContent: 'center',
+        alignItems: 'center',
+        paddingHorizontal: spacing.lg,
+    },
+    modalHandle: {
+        width: 40,
+        height: 4,
+        borderRadius: 2,
+        backgroundColor: colors.outlineVariant,
+        alignSelf: 'center',
+        marginBottom: spacing.sm,
+    },
     modalCard: {
         backgroundColor: colors.background,
         borderTopLeftRadius: 24,
         borderTopRightRadius: 24,
         paddingHorizontal: spacing.lg,
-        paddingTop: spacing.md,
-        paddingBottom: spacing.xl + 12,
-        maxHeight: '75%',
+        paddingTop: spacing.sm,
+        maxHeight: '78%',
+        width: '100%',
         shadowColor: '#000',
         shadowOffset: { width: 0, height: -4 },
         shadowOpacity: 0.12,
         shadowRadius: 12,
         elevation: 16,
+    },
+    modalScroll: {
+        flexShrink: 1,
+    },
+    locationModalCard: {
+        backgroundColor: colors.card,
+        borderRadius: 24,
+        paddingHorizontal: spacing.lg,
+        paddingVertical: spacing.xl,
+        width: '100%',
+        maxWidth: 360,
+        alignItems: 'center',
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.18,
+        shadowRadius: 16,
+        elevation: 16,
+    },
+    locationModalTitle: {
+        fontSize: fontSize.lg,
+        fontFamily: fonts.headlineBold,
+        color: colors.textDark,
+        textAlign: 'center',
+        marginBottom: spacing.xs,
+    },
+    locationModalSubtitle: {
+        fontSize: fontSize.sm,
+        fontFamily: fonts.regular,
+        color: colors.textMuted,
+        textAlign: 'center',
+        lineHeight: 20,
+        marginBottom: spacing.lg,
+    },
+    locationModalPrimaryBtn: {
+        width: '100%',
+        backgroundColor: colors.primary,
+        borderRadius: radius.full,
+        paddingVertical: spacing.md,
+        paddingHorizontal: spacing.lg,
+        alignItems: 'center',
+        justifyContent: 'center',
+        minHeight: 50,
+        ...shadows.medium,
+    },
+    locationModalBtnDisabled: {
+        opacity: 0.7,
+    },
+    locationModalPrimaryText: {
+        color: colors.textOnPrimary,
+        fontSize: fontSize.md,
+        fontFamily: fonts.headlineBold,
+    },
+    locationModalCancelBtn: {
+        marginTop: spacing.sm,
+        paddingVertical: spacing.sm,
+        paddingHorizontal: spacing.lg,
+    },
+    locationModalCancelText: {
+        color: colors.textMuted,
+        fontSize: fontSize.sm,
+        fontFamily: fonts.medium,
     },
     modalHeader: {
         flexDirection: 'row',
@@ -1244,12 +1475,12 @@ const styles = StyleSheet.create({
     retryButton: {
         backgroundColor: colors.primary,
         borderRadius: radius.full,
-        paddingVertical: spacing.md,
-        paddingHorizontal: spacing.xl,
+        paddingVertical: spacing.sm + 2,
+        paddingHorizontal: spacing.lg,
     },
     retryButtonText: {
         color: colors.textOnPrimary,
-        fontSize: fontSize.md,
+        fontSize: fontSize.sm,
         fontFamily: fonts.headlineBold,
     },
     errorBullet: {
@@ -1268,12 +1499,12 @@ const styles = StyleSheet.create({
         borderWidth: 1.5,
         borderColor: colors.primary,
         borderRadius: radius.full,
-        paddingVertical: spacing.md,
-        paddingHorizontal: spacing.xl,
+        paddingVertical: spacing.sm + 2,
+        paddingHorizontal: spacing.lg,
     },
     clearButtonText: {
         color: colors.primary,
-        fontSize: fontSize.md,
+        fontSize: fontSize.sm,
         fontFamily: fonts.headlineBold,
     },
 
@@ -1317,25 +1548,26 @@ const styles = StyleSheet.create({
 
     // ── Como funciona ─────────────────────────────────────────────────────────
     howItWorks: {
-        paddingHorizontal: spacing.lg,
-        paddingVertical: spacing.xl,
+        paddingHorizontal: spacing.md,
+        paddingVertical: spacing.lg,
     },
     howItWorksTitle: {
         fontSize: fontSize.xl,
         fontFamily: fonts.headlineBold,
         color: colors.textDark,
         textAlign: 'center',
-        marginBottom: spacing.xl,
+        marginBottom: spacing.lg,
     },
     featuresContainer: {
         backgroundColor: colors.card,
         borderRadius: radius.xl,
-        padding: spacing.xl,
+        paddingVertical: spacing.lg,
+        paddingHorizontal: spacing.md,
         ...shadows.medium,
     },
     featuresRow: {
         flexDirection: 'row',
-        justifyContent: 'space-around',
+        justifyContent: 'space-between',
     },
 
     // ── Footer ────────────────────────────────────────────────────────────────
@@ -1345,7 +1577,7 @@ const styles = StyleSheet.create({
         paddingHorizontal: spacing.xl,
         backgroundColor: colors.tipBackground,
         marginTop: spacing.lg,
-        marginHorizontal: spacing.lg,
+        marginHorizontal: spacing.md,
         marginBottom: spacing.lg,
         borderRadius: radius.xl,
         borderWidth: 1,

@@ -25,7 +25,11 @@ export function useRecommendations(): UseRecommendationsReturn {
             const results = await PlacesService.searchPlaces(filters);
             setPlaces(results);
         } catch (err) {
-            const message = err instanceof Error ? err.message : 'Erro ao buscar recomendações';
+            const isUserFacing = Boolean((err as { isUserFacing?: boolean })?.isUserFacing);
+            const message =
+                isUserFacing && err instanceof Error && err.message
+                    ? err.message
+                    : 'Não foi possível buscar recomendações no momento. Tente novamente.';
             setError(message);
             logger.error('useRecommendations error:', err);
         } finally {

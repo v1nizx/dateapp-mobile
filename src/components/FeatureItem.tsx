@@ -18,7 +18,14 @@ export const FeatureItem: React.FC<FeatureItemProps> = ({
             <View style={styles.iconContainer}>
                 <Text style={styles.emoji}>{emoji}</Text>
             </View>
-            <Text style={styles.title}>{title}</Text>
+            <Text
+                style={styles.title}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+            >
+                {title}
+            </Text>
             <Text style={styles.description}>{description}</Text>
         </View>
     );
@@ -28,34 +35,35 @@ const styles = StyleSheet.create({
     container: {
         alignItems: 'center',
         flex: 1,
-        paddingHorizontal: spacing.sm,
+        paddingHorizontal: 4,
     },
     iconContainer: {
-        width: 56,
-        height: 56,
+        width: 52,
+        height: 52,
         borderRadius: radius.md,
         backgroundColor: colors.tipBackground,
         alignItems: 'center',
         justifyContent: 'center',
-        marginBottom: spacing.sm,
+        marginBottom: spacing.xs,
         borderWidth: 1,
         borderColor: colors.medium,
         ...shadows.small,
     },
     emoji: {
-        fontSize: 28,
+        fontSize: 26,
     },
     title: {
-        fontSize: fontSize.sm,
+        fontSize: 13,
         fontWeight: '700',
         color: colors.textDark,
         textAlign: 'center',
         marginBottom: 2,
     },
     description: {
-        fontSize: fontSize.xs,
+        fontSize: 11,
         fontWeight: '400',
         color: colors.textMuted,
         textAlign: 'center',
+        lineHeight: 15,
     },
 });

@@ -36,8 +36,9 @@ const styles = StyleSheet.create({
     container: {
         backgroundColor: colors.card,
         borderRadius: radius.xl,
-        padding: spacing.xl,
-        marginHorizontal: spacing.lg,
+        paddingVertical: spacing.lg,
+        paddingHorizontal: spacing.md,
+        marginHorizontal: spacing.md,
         marginBottom: spacing.lg,
         ...shadows.medium,
     },

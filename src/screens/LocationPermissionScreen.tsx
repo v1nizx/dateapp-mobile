@@ -17,6 +17,7 @@ import {
     Text,
     StyleSheet,
     TouchableOpacity,
+    ScrollView,
     StatusBar,
     ActivityIndicator,
     Platform,
@@ -93,7 +94,10 @@ export function LocationPermissionScreen() {
                 style={StyleSheet.absoluteFill}
             />
 
-            <View style={styles.container}>
+            <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.container}
+            >
                 {/* Ícone central */}
                 <View style={styles.iconWrapper}>
                     <LinearGradient
@@ -156,7 +160,7 @@ export function LocationPermissionScreen() {
                 >
                     <Text style={styles.btnSecondaryText}>Agora não</Text>
                 </TouchableOpacity>
-            </View>
+            </ScrollView>
         </SafeAreaView>
     );
 }
@@ -168,10 +172,10 @@ const styles = StyleSheet.create({
         backgroundColor: colors.background,
     },
     container: {
-        flex: 1,
+        flexGrow: 1,
         paddingHorizontal: spacing.lg,
         paddingTop: spacing.xl,
-        paddingBottom: spacing.lg,
+        paddingBottom: spacing.xl,
         alignItems: 'center',
     },
 

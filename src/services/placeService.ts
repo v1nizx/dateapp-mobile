@@ -155,12 +155,16 @@ ${placesList}
 - Tipo de experiência: ${filters.type}
 ${filters.cuisineSubtype ? `- Culinária: ${filters.cuisineSubtype} (OBRIGATÓRIO — veja restrição acima)` : ''}
 ${filters.ambiente ? `- Clima desejado: ${filters.ambiente}` : ''}
+${filters.temEstacionamento ? '- Facilidade obrigatória: priorize locais com estacionamento próprio ou fácil acesso para estacionar' : ''}
+${filters.acessivel ? '- Acessibilidade obrigatória: priorize locais acessíveis para pessoas com mobilidade reduzida (rampa, banheiro adaptado, acesso facilitado)' : ''}
 
 ## Para cada lugar escolhido, escreva:
 - description: por que é perfeito para um casal (2-3 frases envolventes)
 - romanticActivity: sugestão de atividade especial para o casal
 - specialTip: dica exclusiva sobre o lugar
 - openingHours: horário de funcionamento se souber, ou "Consultar horários"
+- temEstacionamento: true se o local costuma oferecer estacionamento ou fácil acesso para carros, senão false
+- acessivel: true se o local costuma oferecer boa acessibilidade física, senão false
 
 ## REGRAS CRÍTICAS:
 1. NÃO altere name, address, latitude nem longitude — use EXATAMENTE os valores da lista.
@@ -178,10 +182,97 @@ Retorne APENAS JSON válido:
       "description": "...",
       "romanticActivity": "...",
       "specialTip": "...",
-      "openingHours": "..."
+      "openingHours": "...",
+      "temEstacionamento": false,
+      "acessivel": false
     }
   ]
 }`;
+}
+
+const GENERIC_SEARCH_ERROR =
+  'Não foi possível buscar recomendações no momento. Tente novamente.';
+
+class UserFacingError extends Error {
+  readonly isUserFacing = true;
+  constructor(message: string) {
+    super(message);
+    this.name = 'UserFacingError';
+  }
+}
+
+function isUserFacingError(err: unknown): err is UserFacingError {
+  return err instanceof UserFacingError || Boolean((err as { isUserFacing?: boolean })?.isUserFacing);
+}
+
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+async function invokeAIRecommend(
+  systemMessage: string,
+  prompt: string,
+  maxAttempts = 2
+): Promise<AIPlaceResponse[]> {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const { data: aiData, error: aiError } = await supabase.functions.invoke('ai-recommend', {
+      body: { system: systemMessage, prompt },
+    });
+
+    if (aiError) {
+      const status = (aiError as { context?: Response }).context?.status;
+      if (status === 429) {
+        let code: string | undefined;
+        try { code = (await (aiError as { context: Response }).context.json())?.error; } catch { /* ignore */ }
+        throw new UserFacingError(
+          code === 'daily_limit_reached'
+            ? 'Você atingiu o limite de buscas de hoje. Volte amanhã! 💕'
+            : 'Muitas buscas em pouco tempo! ⏳\n\nAguarde alguns segundos e tente novamente.'
+        );
+      }
+      if (status === 401) {
+        throw new UserFacingError('Sessão expirada. Faça login novamente.');
+      }
+
+      logger.error(`[PlacesService] ai-recommend falhou (tentativa ${attempt}/${maxAttempts}, status=${status ?? 'desconhecido'}):`, aiError);
+      lastError = aiError;
+
+      // Retenta 1 vez em erros transitórios (ex: 502/503/504 ou falha momentânea)
+      if (attempt < maxAttempts && (!status || status >= 500)) {
+        await delay(800);
+        continue;
+      }
+      throw new UserFacingError(GENERIC_SEARCH_ERROR);
+    }
+
+    const rawContent = (aiData as { content?: string })?.content ?? '';
+    const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
+    if (!rawContent || !jsonMatch) {
+      logger.error(`[PlacesService] Resposta inválida da IA (tentativa ${attempt}/${maxAttempts})`);
+      lastError = new Error('Resposta inválida da IA');
+      if (attempt < maxAttempts) {
+        await delay(800);
+        continue;
+      }
+      throw new UserFacingError(GENERIC_SEARCH_ERROR);
+    }
+
+    try {
+      const parsed = JSON.parse(jsonMatch[0]) as { places?: AIPlaceResponse[] };
+      return Array.isArray(parsed.places) ? parsed.places : [];
+    } catch (parseErr) {
+      logger.error(`[PlacesService] Falha ao parsear JSON da IA (tentativa ${attempt}/${maxAttempts}):`, parseErr);
+      lastError = parseErr;
+      if (attempt < maxAttempts) {
+        await delay(800);
+        continue;
+      }
+      throw new UserFacingError(GENERIC_SEARCH_ERROR);
+    }
+  }
+
+  logger.error('[PlacesService] Todas as tentativas falharam:', lastError);
+  throw new UserFacingError(GENERIC_SEARCH_ERROR);
 }
 
 // ─── Chamada à API de IA (via Supabase Edge Function) ────────────────────────
@@ -194,7 +285,7 @@ async function getAIRecommendations(filters: PlaceFilters): Promise<Place[]> {
   const realPlaces = await fetchRealPlaces(filters);
 
   if (realPlaces.length === 0) {
-    throw new Error(
+    throw new UserFacingError(
       'Não encontramos lugares para esses filtros.\n\n' +
       'Tente:\n• Ampliar a distância (Médio ou Explorar)\n• Mudar o tipo de experiência\n• Remover filtros avançados'
     );
@@ -210,40 +301,13 @@ async function getAIRecommendations(filters: PlaceFilters): Promise<Place[]> {
     'Exemplo de saída: {"places": [{"name": "Pizzaria Bela Napoli", "address": "Rua das Flores, 123", "latitude": -2.53, "longitude": -44.30, "description": "Lugar charmoso e intimista, perfeito para conversar.", "romanticActivity": "Dividir uma pizza à luz de velas.", "specialTip": "A pizzaria costuma encher aos finais de semana, chegue cedo.", "openingHours": "18h às 23h"}]}';
 
   // Chamada via Edge Function (chaves de IA ficam no servidor; limite diário é aplicado lá)
-  let rawContent: string;
-  const { data: aiData, error: aiError } = await supabase.functions.invoke('ai-recommend', {
-    body: { system: systemMessage, prompt },
-  });
-  if (aiError) {
-    const status = (aiError as { context?: Response }).context?.status;
-    if (status === 429) {
-      let code: string | undefined;
-      try { code = (await (aiError as { context: Response }).context.json())?.error; } catch { /* ignore */ }
-      throw new Error(
-        code === 'daily_limit_reached'
-          ? 'Você atingiu o limite de buscas de hoje. Volte amanhã! 💕'
-          : 'Muitas buscas em pouco tempo! ⏳\n\nAguarde alguns segundos e tente novamente.'
-      );
-    }
-    if (status === 401) throw new Error('Sessão expirada. Faça login novamente.');
-    throw new Error(`Erro ao gerar recomendações (status ${status ?? 'desconhecido'})`);
-  }
-  rawContent = (aiData as { content?: string })?.content ?? '';
-  if (!rawContent) throw new Error('Resposta vazia do provider de IA');
-
-  // Extrai o bloco JSON da resposta (pode vir com whitespace/\r\n antes)
-  const jsonMatch = rawContent.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) {
-    throw new Error('Resposta inválida do provider de IA (sem JSON)');
-  }
-  const parsed = JSON.parse(jsonMatch[0]) as { places?: AIPlaceResponse[] };
-  const aiPlaces: AIPlaceResponse[] = Array.isArray(parsed.places) ? parsed.places : [];
+  const aiPlaces = await invokeAIRecommend(systemMessage, prompt);
 
   if (aiPlaces.length === 0) {
     const subtypeName = filters.cuisineSubtype
       ? GASTRONOMY_SUBTYPES.find(s => s.key === filters.cuisineSubtype)?.label ?? filters.cuisineSubtype
       : null;
-    throw new Error(
+    throw new UserFacingError(
       subtypeName
         ? `Não encontramos opções de ${subtypeName} com esses filtros nesta região.\n\nTente ampliar a distância ou escolher outro tipo de comida.`
         : 'Não encontramos lugares para esses filtros.\n\nTente ampliar a distância ou ajustar suas preferências.'
@@ -334,23 +398,59 @@ export class PlacesService {
       return unique;
     } catch (error) {
       logger.error('❌ Erro ao buscar recomendações:', error);
-      throw error;
+      if (isUserFacingError(error)) {
+        throw error;
+      }
+      throw new UserFacingError(GENERIC_SEARCH_ERROR);
+    }
+  }
+
+  /** Verifica se a permissão já foi concedida (sem abrir diálogo) e retorna a posição atual */
+  static async getExistingLocation(): Promise<{ latitude: number; longitude: number } | null> {
+    try {
+      const { status } = await Location.getForegroundPermissionsAsync();
+      if (status !== 'granted') return null;
+      try {
+        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
+      } catch {
+        const lastKnown = await Location.getLastKnownPositionAsync();
+        if (lastKnown) {
+          return { latitude: lastKnown.coords.latitude, longitude: lastKnown.coords.longitude };
+        }
+        return null;
+      }
+    } catch {
+      return null;
     }
   }
 
   /** Obtém localização atual via expo-location */
   static async getCurrentLocation(): Promise<{ latitude: number; longitude: number }> {
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
+      const { status, canAskAgain } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
-        const err = Object.assign(new Error('Permissão de localização negada'), { type: 'PERMISSION_DENIED' });
+        const err = Object.assign(new Error('Permissão de localização negada'), {
+          type: 'PERMISSION_DENIED' as const,
+          canAskAgain,
+        });
         throw err;
       }
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
+      try {
+        const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        return { latitude: loc.coords.latitude, longitude: loc.coords.longitude };
+      } catch {
+        const lastKnown = await Location.getLastKnownPositionAsync();
+        if (lastKnown) {
+          return { latitude: lastKnown.coords.latitude, longitude: lastKnown.coords.longitude };
+        }
+        throw Object.assign(new Error('Não foi possível obter sua localização atual.'), {
+          type: 'LOCATION_UNAVAILABLE' as const,
+        });
+      }
     } catch (error) {
       if (error instanceof Error && 'type' in error) throw error;
-      throw Object.assign(new Error('Erro ao obter localização'), { type: 'UNKNOWN' });
+      throw Object.assign(new Error('Não foi possível obter sua localização.'), { type: 'UNKNOWN' as const });
     }
   }
 

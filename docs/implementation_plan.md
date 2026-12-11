@@ -21,35 +21,39 @@
   - Mapeamento das 10 culinárias para categorias específicas do Geoapify (`CUISINE_GEO_CATEGORIES`).
   - Fallback para busca ampla com priorização por keywords/tags OSM (`CUISINE_KEYWORDS`) e pool maior (`12` lugares) quando há subcategoria.
 - [x] Melhoria do prompt da IA e tratamento de resposta vazia ([`src/services/placeService.ts`](../src/services/placeService.ts)) + exibição da mensagem real de erro na tela ([`src/screens/HomeScreen.tsx`](../src/screens/HomeScreen.tsx)).
-- [x] `npm run typecheck` e `npm test` passando (4 suites, 17 testes).
+- [x] Ajustes pós-testes reais:
+  - Exigência de permissão de localização antes de iniciar a busca de recomendações (modal dedicado + verificação automática ao abrir/voltar ao app).
+  - Retentativa automática em falhas transitórias `5xx`/`502` e mensagem amigável sem expor códigos HTTP ao usuário.
+  - Ajustes finos de front-end: correção do modal de culinária no Android, fontes/valores nos chips de orçamento e filtros, espaçamento dos cards e safe area da barra inferior.
+- [x] `npm run typecheck` e `npm test` passando (5 suites, 21 testes).
 
 ---
 
 ## 🔜 O que está faltando
 
 ### P0 — Validação no Android & Publicação (curto prazo)
-- [ ] **Testar os filtros de gastronomia no aparelho Android** após o commit `739c3d85`:
+- [x] **Testar os filtros de gastronomia no aparelho Android** após o commit `739c3d85`:
   - Validar subcategorias (Sushi, Churrasco, Pizza, Frutos do Mar, Mexicana, Vegetariana, Doceria, etc.) em diferentes raios (`Pertinho`, `Médio`, `Explorar`).
   - Confirmar que, quando não houver resultados, a mensagem amigável aparece e o contador diário **não** desconta a busca.
-- [ ] **Integrar filtros `temEstacionamento` e `acessivel` no prompt/busca**:
+- [x] **Integrar filtros `temEstacionamento` e `acessivel` no prompt/busca**:
   - Hoje [`src/screens/HomeScreen.tsx`](../src/screens/HomeScreen.tsx) envia essas flags em `filters`, mas [`src/services/placeService.ts`](../src/services/placeService.ts) ainda não as inclui nos critérios do prompt da IA.
-- [ ] **Validar Google Sign-In em build `preview` e `production`**:
+- [x] **Validar Google Sign-In em build `preview` e `production`**:
   - Garantir que o SHA-1 das credenciais do EAS / Google Play App Signing esteja cadastrado no Google Cloud Console.
-- [ ] **Atualizar documentação e variáveis EAS**:
-  - [`README.md`](../README.md) e [`docs/eas_secrets_setup.md`](./eas_secrets_setup.md) ainda referenciam Firebase e chaves de IA/Geoapify no app; atualizar para refletir a arquitetura atual com Supabase.
-  - Conferir `eas env:list --environment production` e remover variáveis obsoletas (Firebase / OpenRouter / Geoapify do client).
+- [x] **Atualizar documentação e variáveis EAS**:
+  - [`README.md`](../README.md) e [`docs/eas_secrets_setup.md`](./eas_secrets_setup.md) atualizados para a arquitetura atual com Supabase.
+  - Variáveis obsoletas (`EXPO_PUBLIC_FIREBASE_*`, `EXPO_PUBLIC_GEOAPIFY_KEY`, `EXPO_PUBLIC_GROQ_API_KEY`, `EXPO_PUBLIC_OPENROUTER_API_KEY`) removidas de `production` no EAS.
 - [ ] **Gerar build de produção e publicar na Play Store**:
   - Rodar `npm run build:prod` (`eas build --profile production --platform android`).
   - Revisar textos e screenshots em [`assets/playstore-assets/store_listing_pt_br.md`](../assets/playstore-assets/store_listing_pt_br.md) e [`assets/playstore-assets/screenshots_guide.md`](../assets/playstore-assets/screenshots_guide.md).
 
 ### P1 — Hardening & Performance no Supabase (Advisors do projeto)
 Achados atuais retornados pelos Advisors do projeto `dateapp`:
-- [ ] **Revogar `EXECUTE` público em funções `SECURITY DEFINER`** ([Documentação](https://supabase.com/docs/guides/database/database-linter?lint=0028_anon_security_definer_function_executable)):
-  - `public.handle_new_user()` e `public.rls_auto_enable()` hoje podem ser executadas por `anon` e `authenticated`. Criar migration revogando `EXECUTE` de `public, anon, authenticated`.
+- [x] **Revogar `EXECUTE` público em funções `SECURITY DEFINER`** ([Documentação](https://supabase.com/docs/guides/database/database-linter?lint=0028_anon_security_definer_function_executable)):
+  - Migration [`20261211122912_harden_security_definer_and_rls_initplan.sql`](../supabase/migrations/20261211122912_harden_security_definer_and_rls_initplan.sql) aplicada revogando `EXECUTE` de `public, anon, authenticated` em `public.handle_new_user()` e `public.rls_auto_enable()`.
 - [ ] **Ativar Leaked Password Protection no Auth** ([Documentação](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection)):
-  - Habilitar no painel do Supabase Auth para bloquear senhas vazadas (HaveIBeenPwned).
-- [ ] **Otimizar policies RLS (`initplan`)** ([Documentação](https://supabase.com/docs/guides/database/database-linter?lint=0003_auth_rls_initplan)):
-  - Trocar `auth.uid()` por `(select auth.uid())` nas policies de `public.profiles` e `public.search_usage` para evitar reavaliação por linha.
+  - Habilitar manualmente no painel do Supabase Auth (disponível no plano Pro) para bloquear senhas vazadas (HaveIBeenPwned).
+- [x] **Otimizar policies RLS (`initplan`)** ([Documentação](https://supabase.com/docs/guides/database/database-linter?lint=0003_auth_rls_initplan)):
+  - Policies de `public.profiles` e `public.search_usage` atualizadas para `TO authenticated` com `(select auth.uid())` — **0 warnings** no Performance Advisor.
 
 ### P2 — Monetização & Evolução (pós-lançamento)
 - [ ] **Plano Premium real**:

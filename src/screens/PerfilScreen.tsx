@@ -83,7 +83,12 @@ const PrefChip: React.FC<PrefChipProps> = ({ emoji, label, selected, onPress }) 
         activeOpacity={0.72}
     >
         <Text style={styles.prefChipEmoji}>{emoji}</Text>
-        <Text style={[styles.prefChipLabel, selected && styles.prefChipLabelSelected]}>
+        <Text
+            style={[styles.prefChipLabel, selected && styles.prefChipLabelSelected]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.8}
+        >
             {label}
         </Text>
     </TouchableOpacity>
@@ -219,7 +224,7 @@ export const PerfilScreen: React.FC = () => {
     const isTextAvatar = !!initials;
 
     return (
-        <SafeAreaView style={styles.container}>
+        <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
             <StatusBar barStyle="dark-content" backgroundColor={colors.background} />
             <LinearGradient
                 colors={[colors.background, colors.backgroundEnd, colors.card]}
@@ -488,8 +493,8 @@ const styles = StyleSheet.create({
     card: {
         backgroundColor: colors.card,
         borderRadius: radius.xl,
-        padding: spacing.lg,
-        marginHorizontal: spacing.lg,
+        padding: 20,
+        marginHorizontal: spacing.md,
         marginBottom: spacing.md,
         borderWidth: 1,
         borderColor: colors.outlineVariant,
@@ -558,15 +563,15 @@ const styles = StyleSheet.create({
     prefRowCentered: { justifyContent: 'center' },
     prefChip: {
         flex: 1,
+        minWidth: 0,
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: colors.background,
         borderRadius: radius.lg,
-        paddingVertical: spacing.md,
-        paddingHorizontal: spacing.xs,
+        paddingVertical: spacing.sm + 2,
+        paddingHorizontal: 4,
         borderWidth: 1.5,
         borderColor: colors.outlineVariant,
-        minWidth: 70,
     },
     prefChipSelected: {
         backgroundColor: colors.chipSelected,
@@ -575,7 +580,7 @@ const styles = StyleSheet.create({
     },
     prefChipEmoji: { fontSize: 22, marginBottom: 4 },
     prefChipLabel: {
-        fontSize: 11,
+        fontSize: 12,
         fontFamily: fonts.semiBold,
         color: colors.textMuted,
         textAlign: 'center',
