@@ -1,6 +1,6 @@
 # Plano de Implementação — DateApp Mobile
 
-> **Status do repositório:** branch `main` (`739c3d85`)  
+> **Status do repositório:** branch `main` (`d7f348d5`)  
 > **Projeto Supabase:** `dateapp` — Edge Functions `places-proxy` e `ai-recommend` na **v5 (`ACTIVE`)**
 
 ---
@@ -56,7 +56,10 @@ Achados atuais retornados pelos Advisors do projeto `dateapp`:
   - Policies de `public.profiles` e `public.search_usage` atualizadas para `TO authenticated` com `(select auth.uid())` — **0 warnings** no Performance Advisor.
 
 ### P2 — Monetização & Evolução (pós-lançamento)
-- [ ] **Plano Premium real**:
-  - [`src/context/PlanContext.tsx`](../src/context/PlanContext.tsx) está fixo em `'free'`. Integrar Google Play Billing / RevenueCat + validação server-side na `ai-recommend` para liberar buscas ilimitadas apenas a assinantes verificados.
+- [ ] **Plano Premium real (Google Play Billing + RevenueCat — R$ 29,90/mês)**:
+  - [`src/context/PlanContext.tsx`](../src/context/PlanContext.tsx) está fixo em `'free'`. Integrar **Google Play Billing** (taxa de 15% sobre assinaturas) via **RevenueCat** (gratuito até US$ 2.500/mês) + tabela `public.subscriptions` e webhook no Supabase para validar assinantes no servidor.
+- [ ] **Tier Premium de IA e Busca (server-side nas Edge Functions)**:
+  - **`ai-recommend`**: rotear automaticamente por plano do usuário (`free` → Groq/OpenRouter gratuito, 5 buscas/dia; `premium` → **Gemini 2.5 Flash** com prompt enriquecido de roteiro completo e dicas exclusivas, buscas ilimitadas com proteção anti-abuso / uso justo — ex.: cooldown curto e teto anti-bot diário).
+  - **`places-proxy`**: manter Geoapify no `free` e habilitar **Google Places API (New)** no `premium` (avaliações reais, faixa de preço, horários precisos e fotos) com **cache por região + categoria no Supabase (TTL de 7 a 15 dias)** para manter o custo por assinante baixo.
 - [ ] **Reativar anúncios (`AdBanner`)**:
   - [`src/components/AdBanner.tsx`](../src/components/AdBanner.tsx) está desativado (retornando `null`) devido à incompatibilidade de `react-native-google-mobile-ads` com Kotlin 2.3 no Expo SDK 54. Reativar quando compatível ou após pinar `play-services-ads`.
